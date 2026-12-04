@@ -33,6 +33,7 @@ Every runtime check used isolated configuration directories (`CLAUDE_CONFIG_DIR`
 | Roo Code | not installed | ✅ unit-tested | not run | — | — | none (instruction-based) | **Implemented, not runtime-verified** |
 | Cursor | not installed | ✅ unit-tested | not run (`cursor-agent` absent) | — | — | none (instruction-based) | **Implemented, not runtime-verified** |
 | Continue | not installed | ✅ unit-tested | not run | — | — | none (instruction-based) | **Implemented, not runtime-verified** |
+| Command Code | 1.94.0 (2026-12-05) | ✅ (user scope only) | listed (`commandcode mcp list` does not start servers) | ✅ on the owner's machine, `commandcode -p` called `memory_list_projects` through the same stdio launch (UltraLite build) and returned the real project names | — | none (instruction-based) | **Partially verified** |
 
 "Unit-tested" means the adapter's install/verify/uninstall cycle runs in CI against temporary
 directories, including preserving unrelated settings, backups, idempotency, refusing to replace a different
@@ -50,6 +51,11 @@ registration and removing only Lite's entry. It does not prove the client loads 
 | Roo Code | `.roo/mcp.json` / existing VS Code globalStorage `mcp_settings.json` | `.roo/rules/thoth-lite.md` | none |
 | Cursor | `.cursor/mcp.json` / `~/.cursor/mcp.json` | `.cursor/rules/thoth-lite.mdc` (`alwaysApply`) | none |
 | Continue | `.continue/mcpServers/thoth-lite.yaml` / — | `.continue/rules/thoth-lite.md` (`alwaysApply`) | none |
+| Command Code | — / `~/.commandcode/mcp.json` | `AGENTS.md` / `~/.commandcode/AGENTS.md` | none |
+
+Command Code's project-scope file is `.mcp.json`, the file Claude Code reads (Command Code also accepts
+Claude's entry format). A project registration would make Command Code run with Claude's credential, so Lite
+registers Command Code at user scope only, with its own `commandcode` credential.
 
 Clients without lifecycle hooks follow the instruction-based workflow in `THOTH_LITE_AGENT_PROTOCOL.md`:
 the agent itself resolves the project, starts or resumes a session, records every state-changing step,

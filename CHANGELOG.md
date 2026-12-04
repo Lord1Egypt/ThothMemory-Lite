@@ -3,6 +3,9 @@
 ## Unreleased (0.1.0-dev)
 
 ### Added
+- Command Code client (`thoth-lite connect commandcode`): user-scope registration in
+  `~/.commandcode/mcp.json` with its own `commandcode` credential, protocol in `AGENTS.md` /
+  `~/.commandcode/AGENTS.md`, `integrations doctor` check through `commandcode mcp list`.
 - `thoth-lite projects init-local` (checkouts without a remote) and any-event project registration in capture.
 - Staged, verified restore with rollback; disaster-recovery tests; `scripts/real-client-handoff.sh`.
 - Release workflow (draft releases only), benchmark `ops` mode, and documentation: ARCHITECTURE, SECURITY,

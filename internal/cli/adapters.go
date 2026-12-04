@@ -125,7 +125,7 @@ type Adapter interface {
 
 // Adapters is the registry, in documentation order.
 func Adapters() []Adapter {
-	return []Adapter{claudeAdapter{}, codexAdapter{}, opencodeAdapter{}, antigravityAdapter{}, clineAdapter{}, rooAdapter{}, cursorAdapter{}, continueAdapter{}}
+	return []Adapter{claudeAdapter{}, codexAdapter{}, opencodeAdapter{}, antigravityAdapter{}, clineAdapter{}, rooAdapter{}, cursorAdapter{}, continueAdapter{}, commandcodeAdapter{}}
 }
 
 func AdapterFor(id string) (Adapter, error) {
@@ -976,4 +976,62 @@ func (a continueAdapter) Verify(ctx context.Context, e Env, s Scope) Report {
 	}
 	return Report{Client: a.ID(), Scope: s, Checks: []Check{configCheck(path, func(b []byte) bool { return bytes.Contains(b, []byte(`"`+ServerName+`"`)) }),
 		{"client-runtime", "not-run", "no command-line check exists for the Continue extension"}}}
+}
+
+// ---------------------------------------------------------------- Command Code
+
+type commandcodeAdapter struct{}
+
+func (commandcodeAdapter) ID() string   { return "commandcode" }
+func (commandcodeAdapter) Name() string { return "Command Code" }
+func (a commandcodeAdapter) Detect(ctx context.Context, e Env) ClientInfo {
+	return detectBinary(ctx, e, a.ID(), a.Name(), "commandcode", "command-code")
+}
+func (commandcodeAdapter) Capabilities() Capabilities {
+	return Capabilities{Transport: "stdio", ConfigFormat: "JSON (mcpServers, transport/enabled)", Scopes: []Scope{ScopeUser},
+		ConfigFiles:  []string{"user: ~/.commandcode/mcp.json (the file `commandcode mcp add --scope user` writes)"},
+		Instructions: "AGENTS.md (project) and ~/.commandcode/AGENTS.md (user)",
+		Lifecycle:    "none implemented: instruction-based workflow (start, checkpoint and finish through MCP)",
+		RuntimeCheck: "commandcode mcp list (lists configuration; does not start the server)",
+		Notes:        "Command Code's project file is .mcp.json, the same file Claude Code reads; Lite registers Command Code at user scope so it keeps its own credential."}
+}
+func (a commandcodeAdapter) ConfigPath(e Env, s Scope) (string, error) {
+	if s != ScopeUser {
+		return "", scopeError(a.Name(), s)
+	}
+	return filepath.Join(e.Home, ".commandcode", "mcp.json"), nil
+}
+func (a commandcodeAdapter) entry(e Env) map[string]any {
+	exe, args := e.Launch(a.ID())
+	return map[string]any{"transport": "stdio", "enabled": true, "command": exe, "args": args}
+}
+func (a commandcodeAdapter) PlanInstall(ctx context.Context, e Env, s Scope) (Plan, error) {
+	path, err := a.ConfigPath(e, s)
+	if err != nil {
+		return Plan{}, err
+	}
+	ed, changed, err := jsonServers(path, "mcpServers", a.entry(e), false)
+	return plan(a.ID(), s, ed, changed, "Restart Command Code; /mcp shows the server."), err
+}
+func (a commandcodeAdapter) PlanUninstall(ctx context.Context, e Env, s Scope) (Plan, error) {
+	path, err := a.ConfigPath(e, s)
+	if err != nil {
+		return Plan{}, err
+	}
+	ed, changed, err := jsonServers(path, "mcpServers", nil, true)
+	return plan(a.ID(), s, ed, changed), err
+}
+func (a commandcodeAdapter) Verify(ctx context.Context, e Env, s Scope) Report {
+	path, err := a.ConfigPath(e, s)
+	if err != nil {
+		return Report{Client: a.ID(), Scope: s, Checks: []Check{{"configured", "unsupported", err.Error()}}}
+	}
+	r := Report{Client: a.ID(), Scope: s, Checks: []Check{configCheck(path, jsonHas("mcpServers"))}}
+	r.Checks = append(r.Checks, runtimeCheck(ctx, e, a.Detect(ctx, e), []string{"mcp", "list"}, func(l string) (string, string) {
+		if strings.Contains(l, "enabled") {
+			return "listed", "enabled in Command Code's configuration (its list does not start the server)"
+		}
+		return "failed", l
+	}))
+	return r
 }

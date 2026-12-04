@@ -12,7 +12,7 @@ import (
 
 // ClientPrincipals are the per-client credentials: one token and one policy
 // entry per supported client, so each can be narrowed or revoked alone.
-var ClientPrincipals = []string{"codex", "claude", "opencode", "antigravity", "cline", "roo", "cursor", "continue"}
+var ClientPrincipals = []string{"codex", "claude", "opencode", "antigravity", "cline", "roo", "cursor", "continue", "commandcode"}
 
 // EnsureCredential makes sure client has a credential in dir. A client whose
 // token file exists but whose policy entry is gone was revoked by the owner:

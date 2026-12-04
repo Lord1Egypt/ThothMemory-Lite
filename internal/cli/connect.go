@@ -32,6 +32,8 @@ func ClientHome(client string) string {
 		return filepath.Join(home, ".claude")
 	case "antigravity":
 		return filepath.Join(home, ".gemini")
+	case "commandcode":
+		return filepath.Join(home, ".commandcode")
 	default:
 		if v := os.Getenv("XDG_CONFIG_HOME"); v != "" {
 			return filepath.Join(v, "opencode")
@@ -302,6 +304,7 @@ func instructionTargets(dir string, scope Scope) ([]instructionTarget, error) {
 		for _, c := range []struct{ client, home, file string }{
 			{"codex", ClientHome("codex"), "AGENTS.md"}, {"claude", ClientHome("claude"), "CLAUDE.md"},
 			{"opencode", ClientHome("opencode"), "AGENTS.md"}, {"antigravity", ClientHome("antigravity"), "GEMINI.md"},
+			{"commandcode", ClientHome("commandcode"), "AGENTS.md"},
 		} {
 			out = append(out, instructionTarget{client: c.client, path: filepath.Join(c.home, c.file), block: true,
 				protocol: filepath.ToSlash(filepath.Join(c.home, protocolFile)), claude: c.client == "claude"})
@@ -315,6 +318,7 @@ func instructionTargets(dir string, scope Scope) ([]instructionTarget, error) {
 	return []instructionTarget{
 		{client: "codex", path: filepath.Join(dir, "AGENTS.md"), block: true, protocol: protocolFile},
 		{client: "opencode", path: filepath.Join(dir, "AGENTS.md"), block: true, protocol: protocolFile},
+		{client: "commandcode", path: filepath.Join(dir, "AGENTS.md"), block: true, protocol: protocolFile},
 		{client: "claude", path: filepath.Join(dir, "CLAUDE.md"), block: true, protocol: protocolFile, claude: true},
 		{client: "antigravity", path: filepath.Join(dir, "GEMINI.md"), block: true, protocol: protocolFile},
 		{client: "cline", path: filepath.Join(dir, ".clinerules", "thoth-lite.md"), owned: ruleFile("")},
