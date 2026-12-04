@@ -32,7 +32,8 @@ const usage = `ThothMemory Lite %s (SQLite; headless: no server, no web UI)
   init                          create the data directory, credentials and database
   connect CLIENT|all [--scope project|user] [--dir PATH] [--yes] [--dry-run]
                                 register thoth-lite with claude, codex, opencode, antigravity,
-                                cline, roo, cursor or continue (all = every detected client);
+                                cline, roo, cursor, continue or commandcode (all = every
+                                detected client);
                                 shows each file first and backs up anything it changes
   disconnect CLIENT|all [...]   remove only the thoth-lite entries
   integrations list|capabilities|doctor [CLIENT] [--scope S] [--dir PATH]

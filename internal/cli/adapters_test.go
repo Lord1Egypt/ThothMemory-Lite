@@ -178,16 +178,17 @@ func TestOpenCodeAdapterV2(t *testing.T) {
 
 func TestRuntimeChecksClassifyClientOutput(t *testing.T) {
 	ctx := context.Background()
-	env := fakeEnv(t, map[string]string{"claude": "2.1.322 (Claude Code)", "codex": "codex-cli 0.166.0", "agy": "1.4.12"}, map[string]string{
-		"claude": "thoth-lite: /opt/thoth-lite mcp-stdio - ⏸ Pending approval (run `claude` to approve)\n",
-		"codex":  "thoth-lite  /opt/thoth-lite  mcp-stdio  -  -  enabled  Unsupported\n",
-		"agy":    "thoth-lite  stdio  enabled  /opt/thoth-lite\n",
+	env := fakeEnv(t, map[string]string{"claude": "2.1.322 (Claude Code)", "codex": "codex-cli 0.166.0", "agy": "1.4.12", "commandcode": "1.94.0"}, map[string]string{
+		"commandcode": "  thoth-lite  stdio  user     -     enabled\n",
+		"claude":      "thoth-lite: /opt/thoth-lite mcp-stdio - ⏸ Pending approval (run `claude` to approve)\n",
+		"codex":       "thoth-lite  /opt/thoth-lite  mcp-stdio  -  -  enabled  Unsupported\n",
+		"agy":         "thoth-lite  stdio  enabled  /opt/thoth-lite\n",
 	})
-	want := map[string]string{"claude": "pending", "codex": "listed", "antigravity": "listed"}
+	want := map[string]string{"claude": "pending", "codex": "listed", "antigravity": "listed", "commandcode": "listed"}
 	for id, status := range want {
 		a, _ := AdapterFor(id)
 		scope := ScopeProject
-		if id == "antigravity" {
+		if id == "antigravity" || id == "commandcode" {
 			scope = ScopeUser
 		}
 		r := a.Verify(ctx, env, scope)

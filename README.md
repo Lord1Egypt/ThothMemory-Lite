@@ -2,7 +2,7 @@
 
 Standalone, SQLite-only shared memory for AI coding agents, in one Go executable: `thoth-lite`.
 
-Claude Code, Codex, OpenCode, Antigravity, Cline, Roo Code, Cursor and Continue launch `thoth-lite mcp-stdio`
+Claude Code, Codex, OpenCode, Antigravity, Cline, Roo Code, Cursor, Continue and Command Code launch `thoth-lite mcp-stdio`
 as an MCP server and share one local memory: projects, sessions, checkpoints, tasks, decisions, issues,
 evidence and handoffs. A new agent session picks up exactly where another agent, or another client, left off.
 There is no database server, no network listener, no Docker and no paid API.
@@ -30,6 +30,18 @@ thoth-lite instructions --dir ~/src/my-project         # the memory protocol, in
 thoth-lite hooks claude --dir ~/src/my-project         # automatic lifecycle capture (claude, codex, opencode)
 thoth-lite integrations doctor                         # what is configured, connected and observed
 ```
+
+### Command Code
+
+```bash
+thoth-lite connect commandcode --scope user            # writes ~/.commandcode/mcp.json (user scope only)
+thoth-lite instructions --scope user                   # adds the protocol to ~/.commandcode/AGENTS.md
+commandcode mcp list                                   # thoth-lite  stdio  user  enabled
+```
+
+Restart Command Code; `/mcp` shows the server. Command Code has no lifecycle hooks, so it follows the
+protocol through MCP tools itself. It is registered at user scope because its project file (`.mcp.json`) is
+shared with Claude Code.
 
 `connect` shows every file it will change, asks first, backs up what it replaces, and never overwrites a
 different existing registration. The agent protocol tells agents to **record every step that changes the
@@ -69,7 +81,7 @@ See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md).
 |---|---|
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | processes, packages, locking |
 | [DATABASE_SCHEMA](docs/DATABASE_SCHEMA.md), [SCHEMA_AUDIT](docs/SCHEMA_AUDIT.md) | tables, migrations, and why |
-| [CLIENT_COMPATIBILITY](docs/CLIENT_COMPATIBILITY.md) | eight clients, evidence per client, OpenCode 1.x/2.x |
+| [CLIENT_COMPATIBILITY](docs/CLIENT_COMPATIBILITY.md) | nine clients, evidence per client, OpenCode 1.x/2.x |
 | [AUTOMATIC_MEMORY](docs/AUTOMATIC_MEMORY.md) | protocol, lifecycle capture, project resolution, handoffs |
 | [DISASTER_RECOVERY](docs/DISASTER_RECOVERY.md) | local backup, restore, new-machine recovery |
 | [SECURITY](docs/SECURITY.md) | model, controls, findings fixed |
