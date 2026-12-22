@@ -100,7 +100,7 @@ func (f fixture) hook(file, event, payload string, env ...string) (string, error
 }
 
 func (f fixture) agent(client string) *mcp.ClientSession {
-	cs, _ := stdioAgent(f.t, f.home, client)
+	cs, _ := stdioAgentIn(f.t, f.home, client, f.repo)
 	f.t.Cleanup(func() { cs.Close() })
 	return cs
 }
@@ -336,7 +336,10 @@ func TestAutomaticMemoryEndToEnd(t *testing.T) {
 	}
 
 	// 18. Cross-project isolation: narrow Claude to another project.
-	other := id(invoke(t, cl, "create_project", map[string]any{"name": "Other", "repository": "local:99999999-8888-4777-8666-555555555555"}, false))
+	invoke(t, cl, "create_project", map[string]any{"name": "Other", "repository": "local:99999999-8888-4777-8666-555555555555"}, true) // not this checkout's
+	elsewhere, _ := stdioAgent(t, f.home, "claude")
+	defer elsewhere.Close()
+	other := id(invoke(t, elsewhere, "create_project", map[string]any{"name": "Other", "repository": "local:99999999-8888-4777-8666-555555555555"}, false))
 	if out, e = f.ul("y\n", nil, "permissions", "claude", "--projects", other); e != nil {
 		t.Fatal(out)
 	}

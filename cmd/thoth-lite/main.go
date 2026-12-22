@@ -40,7 +40,9 @@ const usage = `ThothMemory Lite %s (SQLite; headless: no server, no web UI)
                                 detected clients, what Lite implements for each, and
                                 real verification (client CLI checks, observed sessions)
   doctor                        verify files, permissions, integrity and a real MCP session
-  mcp-stdio --token-file FILE   serve one client over stdin/stdout (clients launch this)
+  mcp-stdio --token-file FILE [--bind auto|cwd|none] [--project-dir DIR]
+                                serve one client over stdin/stdout (clients launch this). The
+                                agent is bound to the project of the checkout it starts in
   status                        storage usage and counts
 
 Inspect memory (read-only, as the local owner):
@@ -80,7 +82,7 @@ Data directory: %s (override with --data DIR or THOTH_LITE_HOME)
 `
 
 func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	if e := run(ctx, os.Args[1:]); e != nil {
 		slog.Error("operation failed", "error", memory.SafeError(e))
@@ -130,12 +132,14 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("ThothMemory Lite memory ready in %s\nNext: thoth-lite connect all   (then restart your agents)\n", dir)
 		return nil
 	case "mcp-stdio":
-		token, _ := flag(rest, "--token-file")
-		if token == "" {
-			return errors.New("mcp-stdio --token-file FILE")
+		token, rest := flag(rest, "--token-file")
+		mode, rest := flag(rest, "--bind")
+		project, rest := flag(rest, "--project-dir")
+		if token == "" || len(rest) != 0 {
+			return errors.New("mcp-stdio --token-file FILE [--bind auto|cwd|none] [--project-dir DIR]")
 		}
 		// stdout carries the protocol; diagnostics go to stderr only.
-		return lite.Stdio(ctx, h, token)
+		return lite.Stdio(ctx, h, token, lite.Binding{Mode: mode, Dir: project})
 	case "projects":
 		if len(rest) > 0 {
 			return projectIdentities(ctx, h, rest)
@@ -264,13 +268,14 @@ func run(ctx context.Context, args []string) error {
 		})
 	case "lifecycle":
 		if len(rest) < 2 {
-			return errors.New("lifecycle AGENT start|prompt|checkpoint|compacted|idle|error|end --token-file FILE")
+			return errors.New("lifecycle AGENT start|prompt|checkpoint|compacted|idle|error|end --token-file FILE [--native-session ID]")
 		}
-		token, _ := flag(rest[2:], "--token-file")
+		token, more := flag(rest[2:], "--token-file")
+		native, _ := flag(more, "--native-session")
 		if token == "" {
 			token = filepath.Join(h.Secrets(), rest[0]+"_token")
 		}
-		return lite.Lifecycle(ctx, h, rest[0], rest[1], token)
+		return lite.Lifecycle(ctx, h, rest[0], rest[1], token, native)
 	case "hooks":
 		agent := ""
 		if len(rest) > 0 {
@@ -278,8 +283,11 @@ func run(ctx context.Context, args []string) error {
 		}
 		return cli.HooksWith(ctx, rest, []string{"--data", dir, "--token-file", filepath.Join(h.Secrets(), agent+"_token")}, func(ctx context.Context) error { return doctor(ctx, h) })
 	case "capture":
-		return cli.CaptureCommand(h.CaptureDir(), rest, func() (capture.Caller, func(), error) {
-			return h.Caller(ctx, filepath.Join(h.Secrets(), "agent_token"))
+		return cli.CaptureCommand(h.CaptureDir(), rest, func(client string) (capture.Caller, func(), error) {
+			if _, e := cli.AdapterFor(client); e != nil {
+				return nil, nil, e
+			}
+			return h.Caller(ctx, filepath.Join(h.Secrets(), client+"_token"))
 		})
 	case "permissions":
 		// The policy lives in DIR/.secrets; each new mcp-stdio session reads it.

@@ -118,3 +118,21 @@ func (s *Store) RecordOperation(ctx context.Context, principal, client string, a
 func (s *Store) Integrations(ctx context.Context) ([]memory.Row, error) {
 	return s.Rows(ctx, "SELECT principal_id,client_name,client_version,transport,first_seen_at,last_handshake_at,last_operation_at,handshakes FROM client_integrations ORDER BY last_handshake_at DESC")
 }
+
+// OwnSession is sqlstore's, repeated while another process holds the write lock.
+func (s *Store) OwnSession(ctx context.Context, project, session, principal, native string, restarted bool) (memory.Row, error) {
+	var r memory.Row
+	e := retry(ctx, func() (err error) {
+		r, err = s.Store.OwnSession(ctx, project, session, principal, native, restarted)
+		return
+	})
+	return r, e
+}
+
+func (s *Store) ReleaseSession(ctx context.Context, project, session, native string) error {
+	return retry(ctx, func() error { return s.Store.ReleaseSession(ctx, project, session, native) })
+}
+
+func (s *Store) EndInstance(ctx context.Context, instance string) error {
+	return retry(ctx, func() error { return s.Store.EndInstance(ctx, instance) })
+}
