@@ -49,8 +49,14 @@ type Backend interface {
 	Activity(ctx context.Context, project, task string, limit, offset int) ([]Row, error)
 	LatestHandoff(ctx context.Context, project string) ([]Row, error)
 	Search(ctx context.Context, project string, q SearchQuery) ([]Row, error)
-	// Context returns the sections named in ContextSections.
-	Context(ctx context.Context, project string) (map[string][]Row, error)
+	// Context returns the sections named in ContextSections. Checkpoints and
+	// notes written in the hide sessions are left out.
+	Context(ctx context.Context, project string, hide []string) (map[string][]Row, error)
+	// Session returns one session and its latest checkpoint, or nil rows.
+	Session(ctx context.Context, project, session string) (row, checkpoint Row, err error)
+	// SessionStates describes the runtime owners of a project's unfinished,
+	// bound sessions, most recently seen first (at most 50).
+	SessionStates(ctx context.Context, project string) ([]SessionState, error)
 	Overview(ctx context.Context, all bool, ids []string) ([]Row, error)
 	Explore(ctx context.Context, project string, q ExploreQuery) ([]Row, error)
 	Begin(ctx context.Context) (Tx, error)
@@ -81,6 +87,12 @@ type EventInput struct {
 	Details                                                        []byte
 }
 
+// InstanceInput identifies the running agent behind a scoped write. ID is
+// empty for lifecycle hooks, NativeKey for MCP server processes.
+type InstanceInput struct {
+	ID, NativeKey, Principal, Client, Project, Checkout string
+}
+
 // Tx is one mutation transaction. Methods returning a Row return ErrConflict
 // when the guarded row did not match (stale revision, foreign claim, closed
 // session). Empty optional identifiers are stored as NULL.
@@ -92,6 +104,16 @@ type Tx interface {
 	Operation(ctx context.Context, project, principal, operation string) (hash string, response []byte, found bool, err error)
 	ReserveEvent(ctx context.Context, project string) (bool, error)
 	SessionOpen(ctx context.Context, project, session, principal string) (bool, error)
+	// TouchInstance records a sign of life of an MCP server process.
+	TouchInstance(ctx context.Context, i InstanceInput) error
+	SessionBinding(ctx context.Context, project, session string) (Binding, bool, error)
+	// BindSession makes i the runtime owner of the session, or records a sign
+	// of life when it already is. Scope decides beforehand whether it may.
+	BindSession(ctx context.Context, project, session string, i InstanceInput, clearNative bool) error
+	// ClaimHolder returns the running holder of an unexpired claim, if known.
+	ClaimHolder(ctx context.Context, project, task string) (ClaimHolder, bool, error)
+	// SetClaimHolder replaces the holder; an empty instance removes it.
+	SetClaimHolder(ctx context.Context, project, task, instance, session string) error
 	EnsureAgent(ctx context.Context, agent string) error
 	InsertTask(ctx context.Context, project, title, revision string) (Row, error)
 	InsertDependency(ctx context.Context, project, task, dependsOn string) error
@@ -128,6 +150,10 @@ func (e *DatabaseError) SQLState() string { return e.State }
 func SafeError(err error) string {
 	if errors.Is(err, ErrConflict) || errors.Is(err, ErrForbidden) {
 		return err.Error()
+	}
+	var se *ScopeError
+	if errors.As(err, &se) {
+		return se.Error()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "operation timed out; retry with the same operation_id"

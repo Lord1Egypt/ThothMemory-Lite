@@ -30,6 +30,20 @@ Each write is one transaction with `synchronous=FULL` (fsync before the call ret
 | `get_project_context` (briefing) | 0.54 ms | 0.65 ms | 1.4 ms |
 | 4 concurrent writers, 800 writes | 527 writes/s sustained (each writer has its own connection pool; SQLite serializes writers, WAL lets readers continue) | | |
 
+### Cost of session isolation (2026-12-22)
+
+`6903516` and 0.1.0 on the same 4-core Linux x86-64 cloud machine, Go 1.27.5, `-reps 300 -writers 4`, two runs
+each. Its disk confirms writes much faster than the one above, so compare only within this table.
+
+| Operation (p50) | `6903516` | 0.1.0, no scope | 0.1.0, as an agent's server |
+|---|---|---|---|
+| `append_event` | 0.53 / 0.52 ms | 0.62 / 0.54 ms | 0.84 / 0.92 ms (on its own session) |
+| `get_project_context` | 0.56 / 0.67 ms | 0.76 / 0.47 ms | 0.77 / 0.58 ms |
+| 4 concurrent writers | 1719 / 1761 writes/s | 1806 / 1814 writes/s | not measured |
+
+An agent's write costs about 0.3 to 0.4 ms more, in the same transaction and with the same single fsync. The
+briefing shows no difference beyond noise.
+
 ## Search (`thoth-bench -events N`, 3 projects, Arabic/English/code text, limit 20)
 
 | Events per project (+10% records) | Database | Typical query p50 | Exact ID |

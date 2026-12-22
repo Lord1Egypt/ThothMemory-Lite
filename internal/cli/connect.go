@@ -236,7 +236,9 @@ const (
 // essentials is the part of the protocol every managed block repeats, so the
 // recording rules are in the agent's instructions even when it never opens the
 // full protocol file.
-const essentials = "Essentials: resolve the project and load its context before working; start or resume a session; " +
+const essentials = "Essentials: do only what your user asks, in the project of this checkout; resolve it and load its context before " +
+	"working; use your own session, never one another agent is running (running_sessions); an \"isolation:\" error means " +
+	"you are crossing into another agent's work, so stop and return to yours; " +
 	"**write to memory after every step that changes the state of the work**: the user's requests and corrections " +
 	"(record_note), options not yet decided (record_idea), choices with reasons (record_decision), anything that failed " +
 	"and why (record_issue), unverified findings (record_observation), every test/build run (record_test_result), " +

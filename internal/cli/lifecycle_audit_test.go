@@ -52,7 +52,7 @@ func TestOpenCodeV2PluginContract(t *testing.T) {
 	calls := filepath.Join(root, "calls.txt")
 	fake := filepath.Join(root, "fake-thoth-lite")
 	// Reads stdin to EOF (hangs if stdin stays open), then records its phase.
-	if err = os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\necho \"$3\" >> "+calls+"\necho CONTEXT-$3\n"), 0700); err != nil {
+	if err = os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\necho \"$3 $7\" >> "+calls+"\necho CONTEXT-$3\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	plugin := filepath.Join(root, "index.mjs")
@@ -79,8 +79,11 @@ const p = await load(process.argv[1]);
 const ev = { sessionID: 's1', system: [] };
 await p.hooks.context(ev); await p.hooks.context({ sessionID: 's1', system: [] });
 assert.match(ev.system[0].text, /CONTEXT-start/);
-await p.hooks.compaction({ system: [] });
+await p.hooks.context({ sessionID: 's9', system: [] });
+await p.hooks.compaction({ sessionID: 's1', system: [] });
 await p.emit({ type: 'session.execution.succeeded' });
+await p.emit({ type: 'session.execution.succeeded', data: { sessionID: 's1' } });
+await p.emit({ type: 'session.execution.succeeded', data: { sessionID: 'of-another-directory' } });
 p.cleanup();
 const m = await load(process.argv[3]);
 const ev2 = { sessionID: 's2', system: [] };
@@ -96,7 +99,43 @@ process.exit(0);`
 		t.Fatalf("plugin contract: %v\n%s", err, out)
 	}
 	b, _ := os.ReadFile(calls)
-	if string(b) != "start\ncheckpoint\nidle\n" {
-		t.Fatalf("lifecycle phases recorded %q; want start once, checkpoint, idle", b)
+	if string(b) != "start s1\nstart s9\ncheckpoint s1\nidle \nidle s1\n" {
+		t.Fatalf("lifecycle phases recorded %q; want one start per session, and nothing for another directory's session", b)
+	}
+}
+
+// The OpenCode 1.x plugin says which of the process's sessions each event is about.
+func TestOpenCodeV1PluginPassesTheSession(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node unavailable; generated OpenCode plugin NOT executed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("fake lifecycle script is POSIX sh")
+	}
+	root := t.TempDir()
+	calls := filepath.Join(root, "calls.txt")
+	fake := filepath.Join(root, "fake-thoth-lite")
+	if err = os.WriteFile(fake, []byte("#!/bin/sh\necho \"$3 $7\" >> "+calls+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(root, "plugin.mjs")
+	if err = os.WriteFile(plugin, []byte(OpenCodePluginArgs(fake, []string{"--data", "x"})), 0600); err != nil {
+		t.Fatal(err)
+	}
+	harness := `import { pathToFileURL } from 'node:url';
+const { ThothMemory } = await import(pathToFileURL(process.argv[1]).href);
+const hooks = await ThothMemory({ directory: process.argv[2] });
+await hooks['experimental.chat.system.transform']({ sessionID: 's1' }, { system: [] });
+await hooks['experimental.chat.system.transform']({ sessionID: 's2' }, { system: [] });
+await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 's1' } } });
+await hooks['experimental.session.compacting']({ sessionID: 's2' }, { context: [] });
+await hooks['experimental.chat.system.transform']({}, { system: [] });`
+	if out, err := exec.Command(node, "--input-type=module", "-e", harness, plugin, root).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(calls)
+	if string(b) != "start s1\nstart s2\nidle s1\ncheckpoint s2\nstart \n" {
+		t.Fatalf("lifecycle calls %q", b)
 	}
 }

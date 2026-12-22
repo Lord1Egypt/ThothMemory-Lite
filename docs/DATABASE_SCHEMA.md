@@ -9,6 +9,7 @@ One SQLite file (`memory.db`) in the data directory. Migrations are embedded in 
 | `001_initial.sql` | The UltraLite 0.1.0 schema, unchanged: `principals`, `projects`, `agents`, `sessions`, `tasks`, `task_dependencies`, `evidence`, `attestations`, `events`, `records`, `operations`, `imports`, append-only triggers |
 | `002_project_aliases.sql` | `project_aliases` and identity-uniqueness triggers |
 | `003_client_integrations.sql` | `client_integrations` |
+| `004_session_isolation.sql` | `agent_instances`, `session_bindings`, `task_claim_holders`, and a trigger that keeps a session in its project |
 
 ## Connection settings
 
@@ -45,3 +46,18 @@ to, a repository that is an alias; alias rows cannot be updated.
 
 Self-reported names and versions are data, not proof; they show that a client completed an MCP session
 with this memory.
+
+### `agent_instances`, `session_bindings`, `task_claim_holders`
+
+Runtime state of [session isolation](SESSION_ISOLATION.md): which running agent is behind a credential. These
+rows are updated in place, hold no memory content, are not part of portable exports, and are cleared when a
+backup is restored. After 30 days, rows of finished sessions, claims and agents nothing refers to are removed.
+
+| Table | Key | Holds |
+|---|---|---|
+| `agent_instances` | `id` (one per MCP server process) | credential, self-reported client name, bound project, checkout, `last_seen_at`, `ended_at` |
+| `session_bindings` | `session_id` | the owning `instance_id`, `native_key` (hash of the client's own session ID, from hooks), checkout, `last_seen_at`, `released_at` |
+| `task_claim_holders` | `task_id` | the `instance_id` and session holding the claim that `tasks.claimed_by` records per credential |
+
+A process is written to `agent_instances` with its first write, not when it starts, so read-only use writes
+nothing here. While it has written something, it refreshes `last_seen_at` every 5 minutes.

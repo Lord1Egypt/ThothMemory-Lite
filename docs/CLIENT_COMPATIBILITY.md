@@ -35,6 +35,12 @@ Every runtime check used isolated configuration directories (`CLAUDE_CONFIG_DIR`
 | Continue | not installed | ✅ unit-tested | not run | — | — | none (instruction-based) | **Implemented, not runtime-verified** |
 | Command Code | 1.94.0 (2026-12-05) | ✅ (user scope only) | listed (`commandcode mcp list` does not start servers) | ✅ on the owner's machine, `commandcode -p` called `memory_list_projects` through the same stdio launch (UltraLite build) and returned the real project names | — | none (instruction-based) | **Partially verified** |
 
+Added 2026-12-22 (Linux x86-64): two real Claude Code 2.1.354 processes, run at the same time in one repository
+with the hooks installed and no model access, got two separate memory sessions, and Claude Code started the MCP
+server in the session's directory with `CLAUDE_PROJECT_DIR` set to it. Codex, OpenCode, Command Code and the
+editor clients were not run again for 0.1.0; their isolation is covered by simulated clients (separate real
+server and hook processes) and, for the OpenCode plugins, contract tests in Node.
+
 "Unit-tested" means the adapter's install/verify/uninstall cycle runs in CI against temporary
 directories, including preserving unrelated settings, backups, idempotency, refusing to replace a different
 registration and removing only Lite's entry. It does not prove the client loads the file.

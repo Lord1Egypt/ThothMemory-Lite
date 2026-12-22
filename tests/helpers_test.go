@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -56,3 +57,14 @@ func mustJSON(t *testing.T, v any) []byte {
 }
 
 func fileSHA(p string) (string, error) { return sqlite.FileSum(p) }
+
+// openRaw opens the memory of home directly, for setting up conditions no
+// client can create.
+func openRaw(t *testing.T, home string) *sql.DB {
+	t.Helper()
+	db, e := sql.Open("sqlite", filepath.Join(home, "memory.db")+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return db
+}

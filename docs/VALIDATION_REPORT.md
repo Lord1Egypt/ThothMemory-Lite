@@ -1,5 +1,31 @@
 # Validation report
 
+## 0.1.0 (2026-12-22): session isolation
+
+Causes, fixes and limits: [SESSION_ISOLATION.md](SESSION_ISOLATION.md). "Before" is commit `6903516`.
+
+| Check | Before | 0.1.0 |
+|---|---|---|
+| `tests/isolation_test.go`: 9 reproductions with the real executable, one process per agent | 9 fail | 9 pass |
+| of these, 8 concurrent agents on 2 projects, 96 deliberate writes to the wrong project | 96 accepted | 0 accepted |
+| Two real Claude Code 2.1.354 processes in one repository (hooks installed, no model access) | 1 memory session | 2 memory sessions |
+| `tests/isolation_lifecycle_test.go`: resume, compaction, server restart, SIGKILL, SIGHUP, takeover and fencing, worktrees, several sessions on one server, unverified clients, restore | not applicable | pass |
+| Upgrade of a schema 3 database with an unfinished session and a claimed task | not applicable | every existing table hashes identically |
+| The same tests with the race detector in the tests and in the server processes (linux/amd64) | not run | pass |
+
+The full suite, `go vet`, `gofmt`, `govulncheck` and the double cross-build run in CI on
+[pull request 7](https://github.com/Lord1Egypt/thothmemory-lite/pull/7) for Linux amd64 and arm64, Windows and
+macOS.
+
+**Not verified for 0.1.0:** the isolation rules in real model-driven runs of any client; Codex, OpenCode,
+Command Code, Antigravity and the editor clients in real runs (`scripts/real-client-handoff.sh` needs
+authenticated clients and was not run); the Android build on a device. The original field incident left no traces
+and was not itself replayed. The checks below were made on 2026-11-12 and were not repeated by hand.
+
+---
+
+# Validation of 0.1.0-dev
+
 Date: 2026-11-12. Everything here comes from runs in this repository's development session or its GitHub CI.
 "Verified" means a real run produced the stated result; "unit-tested" and "contract-tested" are labelled as
 such and are weaker.
@@ -120,10 +146,5 @@ encryption at rest and remote backup (out of scope).
 
 ## Release readiness
 
-**Not ready to tag.** Code, tests and documentation are complete for the agreed scope and every PR is green on
-four operating systems. Before `v0.1.0`:
-
-1. Owner reviews and merges PRs #1 → #5 in order.
-2. Owner decides about the stray `handoff-demo` project in live UltraLite memory.
-3. Release workflow dry run (`workflow_dispatch`) on `main`.
-4. Owner authorizes the tag; the draft release is reviewed and published by the owner.
+This section listed the conditions for `v0.1.0` in November: the phase pull requests are merged, and the release
+workflow and the owner's authorization are covered by the 0.1.0 release itself.

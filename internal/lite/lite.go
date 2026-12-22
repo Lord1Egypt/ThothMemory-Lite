@@ -167,11 +167,75 @@ func (h Home) Principal(tokenFile string) (memory.Principal, error) {
 	return ps[found], nil
 }
 
+// Binding says how a stdio server learns which project its agent works on.
+type Binding struct {
+	// Mode is auto (default), cwd or none. auto trusts the working directory
+	// of the clients known to start their servers in the session's own folder.
+	Mode string
+	// Dir names the checkout explicitly and overrides Mode.
+	Dir string
+}
+
+// startsInCheckout lists the credentials of clients that launch one server per
+// session, in that session's directory. Editor extensions do not: their
+// servers inherit the editor's directory, which can be another window's.
+var startsInCheckout = map[string]bool{"claude": true, "codex": true, "opencode": true, "commandcode": true}
+
+// scope works out, once and before any tool call, which checkout the client
+// started this server in. Nothing the model says can change it.
+func (h Home) scope(ctx context.Context, p memory.Principal, bind Binding) (*memory.Scope, error) {
+	s := &memory.Scope{InstanceID: memory.NewID()}
+	dir := bind.Dir
+	switch bind.Mode {
+	case "", "auto", "cwd", "none":
+	default:
+		return nil, errors.New("--bind must be auto, cwd or none")
+	}
+	if dir == "" {
+		if bind.Mode == "none" || (bind.Mode != "cwd" && !startsInCheckout[p.ID]) {
+			return s, nil
+		}
+		if v := os.Getenv("CLAUDE_PROJECT_DIR"); p.ID == "claude" && v != "" {
+			dir = v
+		} else if v, e := os.Getwd(); e == nil {
+			dir = v
+		} else {
+			return s, nil
+		}
+	}
+	top, identities, e := capture.Checkout(ctx, dir)
+	if bind.Dir != "" && e != nil {
+		return nil, fmt.Errorf("--project-dir: %w", e)
+	}
+	if home, he := os.UserHomeDir(); he == nil && bind.Dir == "" && sameDir(home, top) {
+		return s, nil // a home directory kept in Git is not the agent's project
+	}
+	if e != nil {
+		return s, nil // no checkout to verify: the project stays unverified
+	}
+	s.Checkout, s.Identities = top, identities
+	return s, nil
+}
+
+func sameDir(a, b string) bool {
+	x, e1 := os.Stat(a)
+	y, e2 := os.Stat(b)
+	return e1 == nil && e2 == nil && os.SameFile(x, y)
+}
+
+// heartbeat is well inside memory.LiveWindow, so an agent that is thinking or
+// running a long command still counts as running.
+const heartbeat = memory.LiveWindow / 3
+
 // Stdio serves one client over stdin/stdout and returns when it disconnects.
 // The client's own scoped token selects the principal: stdio does not bypass
 // project allowlists or read-only credentials.
-func Stdio(ctx context.Context, h Home, tokenFile string) error {
+func Stdio(ctx context.Context, h Home, tokenFile string, bind Binding) error {
 	p, e := h.Principal(tokenFile)
+	if e != nil {
+		return e
+	}
+	scope, e := h.scope(ctx, p, bind)
 	if e != nil {
 		return e
 	}
@@ -188,6 +252,7 @@ func Stdio(ctx context.Context, h Home, tokenFile string) error {
 	obs := mcptools.Observer{
 		Initialized: func(ctx context.Context, name, version string) {
 			client = name
+			scope.SetClient(name)
 			// Diagnostics only: a failed note must never break the session.
 			if err := s.RecordHandshake(ctx, p.ID, name, version, "stdio"); err != nil {
 				fmt.Fprintln(os.Stderr, "thoth-lite: could not record client handshake:", memory.SafeError(err))
@@ -195,10 +260,35 @@ func Stdio(ctx context.Context, h Home, tokenFile string) error {
 		},
 		Succeeded: func() { lastOp.Store(time.Now().UnixNano()) },
 	}
-	e = mcptools.ServerWith(s, p, obs).Run(ctx, &mcp.StdioTransport{})
+	beat, stop := context.WithCancel(ctx)
+	beating := make(chan struct{})
+	go func() {
+		defer close(beating)
+		t := time.NewTicker(heartbeat)
+		defer t.Stop()
+		for {
+			select {
+			case <-beat.Done():
+				return
+			case <-t.C:
+				if scope.Active() {
+					_ = s.SeenInstance(beat, scope.InstanceID)
+				}
+			}
+		}
+	}()
+	e = mcptools.ServerWith(s, p, scope, obs).Run(ctx, &mcp.StdioTransport{})
+	stop()
+	<-beating
+	done, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if scope.Active() {
+		// Its sessions and claims are free for the next agent at once.
+		if err := s.EndInstance(done, scope.InstanceID); err != nil {
+			fmt.Fprintln(os.Stderr, "thoth-lite: could not record the end of this agent:", memory.SafeError(err))
+		}
+	}
 	if n := lastOp.Load(); n != 0 && client != "" {
-		done, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
 		if err := s.RecordOperation(done, p.ID, client, time.Unix(0, n)); err != nil {
 			fmt.Fprintln(os.Stderr, "thoth-lite: could not record last operation:", memory.SafeError(err))
 		}
@@ -292,6 +382,10 @@ func Restore(ctx context.Context, h Home, backup string, confirmed bool) (string
 		return "", e
 	}
 	if e = st.Migrate(ctx); e == nil {
+		// Agents that were running when the backup was made are not running here.
+		e = st.ForgetRuntime(ctx)
+	}
+	if e == nil {
 		if e = sqlite.Check(ctx, st.DB); e == nil {
 			_, e = st.DB.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 		}
@@ -400,6 +494,10 @@ var Owner = memory.Principal{ID: "local-owner", Owner: true, Write: true, Projec
 // schema validation and authorization an MCP client gets. It is the
 // transport-free boundary for CLI inspection and in-process embedding.
 func Call(ctx context.Context, b memory.Backend, p memory.Principal, tool string, args []byte) (any, error) {
+	return callScoped(ctx, b, p, nil, tool, args)
+}
+
+func callScoped(ctx context.Context, b memory.Backend, p memory.Principal, scope *memory.Scope, tool string, args []byte) (any, error) {
 	for _, c := range mcptools.Contracts {
 		if c.Name == tool {
 			if memory.IsWrite(tool) && !p.Write {
@@ -409,7 +507,7 @@ func Call(ctx context.Context, b memory.Backend, p memory.Principal, tool string
 			if e != nil {
 				return nil, e
 			}
-			return memory.Call(ctx, b, p, tool, in)
+			return memory.CallScoped(ctx, b, p, scope, tool, in)
 		}
 	}
 	return nil, errors.New("unknown tool " + tool)
@@ -420,23 +518,60 @@ func (h Home) CaptureDir() capture.Dir { return capture.Dir(filepath.Join(h.Dir,
 
 // inproc lets the capture engine reach memory without any transport.
 type inproc struct {
-	b          memory.Backend
+	b          *sqlite.Store
 	p          memory.Principal
-	registered bool
+	scope      *memory.Scope
+	registered *bool
+}
+
+// As implements capture.Caller. Without a key (a write queued by 0.1.0-dev)
+// there is no client session to act as.
+func (i *inproc) As(key, checkout string) capture.Caller {
+	o := *i
+	o.scope = nil
+	if key != "" {
+		o.scope = &memory.Scope{NativeKey: key, Checkout: checkout}
+	}
+	return &o
+}
+
+func (i *inproc) key() string {
+	if i.scope == nil {
+		return ""
+	}
+	return i.scope.NativeKey
+}
+
+func (i *inproc) OwnSession(ctx context.Context, project, session string, restarted bool) (map[string]any, error) {
+	if !i.p.Allows(project) {
+		return nil, memory.ErrForbidden
+	}
+	r, e := i.b.OwnSession(ctx, project, session, i.p.ID, i.key(), restarted)
+	if e != nil {
+		e = errors.New(memory.SafeError(e))
+	}
+	return r, e
+}
+
+func (i *inproc) Release(ctx context.Context, project, session string) error {
+	if e := i.b.ReleaseSession(ctx, project, session, i.key()); e != nil {
+		return errors.New(memory.SafeError(e))
+	}
+	return nil
 }
 
 func (i *inproc) Call(ctx context.Context, tool string, args map[string]any) (any, error) {
 	// Registering the principal is a write; do it only when one is needed, so
 	// reads (and context at session start) work while another process holds
 	// the write lock.
-	if memory.IsWrite(tool) && !i.registered {
+	if memory.IsWrite(tool) && !*i.registered {
 		if e := i.b.Register(ctx, i.p); e != nil {
 			return nil, errors.New(memory.SafeError(e))
 		}
-		i.registered = true
+		*i.registered = true
 	}
 	raw, _ := json.Marshal(args)
-	v, e := Call(ctx, i.b, i.p, tool, raw)
+	v, e := callScoped(ctx, i.b, i.p, i.scope, tool, raw)
 	if e != nil {
 		return nil, errors.New(memory.SafeError(e))
 	}
@@ -459,14 +594,20 @@ func (h Home) Caller(ctx context.Context, tokenFile string) (capture.Caller, fun
 	if e != nil {
 		return nil, nil, e
 	}
-	return &inproc{b: s, p: p}, release, nil
+	return &inproc{b: s, p: p, registered: new(bool)}, release, nil
 }
 
 // Lifecycle handles one client lifecycle event for UltraLite: it runs in the
 // hook's own process, opens the SQLite file, writes, and exits.
-func Lifecycle(ctx context.Context, h Home, agent, event, tokenFile string) error {
+// native is the client's session identifier when it is not in the payload.
+func Lifecycle(ctx context.Context, h Home, agent, event, tokenFile, native string) error {
 	dir, _ := os.Getwd()
-	ev := capture.Event{Agent: agent, Name: event, Dir: dir, Stdin: capture.ReadStdin(os.Stdin)}
+	ev := capture.Event{Agent: agent, Name: event, Dir: dir, Stdin: capture.ReadStdin(os.Stdin), Native: native, Parent: os.Getppid()}
+	if agent == "claude" {
+		// Claude Code runs hooks wherever the agent last changed directory to;
+		// this is where its session started.
+		ev.Root = os.Getenv("CLAUDE_PROJECT_DIR")
+	}
 	d := h.CaptureDir()
 	if mode, e := d.Mode(); e == nil && mode == capture.ModeOff {
 		return nil

@@ -35,7 +35,7 @@ func call(ctx context.Context, c *mcp.ClientSession, name string, args any) (any
 func operation() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
 // CaptureCommand implements `capture status|set MODE|pending|retry` for any edition.
-func CaptureCommand(d capture.Dir, args []string, connect func() (capture.Caller, func(), error)) error {
+func CaptureCommand(d capture.Dir, args []string, connect func(client string) (capture.Caller, func(), error)) error {
 	if len(args) == 0 {
 		args = []string{"status"}
 	}
@@ -66,14 +66,20 @@ func CaptureCommand(d capture.Dir, args []string, connect func() (capture.Caller
 			fmt.Printf("pending writes: %d, rejected: %d\n", pending, rejected)
 			return nil
 		}
-		c, closeFn, e := connect()
-		if e != nil {
-			return e
+		// Each write belongs to the client that queued it.
+		var failed error
+		for _, client := range capture.QueuedClients(d) {
+			c, closeFn, e := connect(client)
+			if e != nil {
+				failed = errors.Join(failed, fmt.Errorf("%s: %w", client, e))
+				continue
+			}
+			sent, left, e := capture.Drain(context.Background(), c, d, client)
+			closeFn()
+			failed = errors.Join(failed, e)
+			fmt.Printf("%s: replayed %d, still pending %d\n", client, sent, left)
 		}
-		defer closeFn()
-		sent, left, e := capture.Drain(context.Background(), c, d)
-		fmt.Printf("replayed %d, still pending %d\n", sent, left)
-		return e
+		return failed
 	}
 	return errors.New("capture status|set MODE|pending|retry")
 }

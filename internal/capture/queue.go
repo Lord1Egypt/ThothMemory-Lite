@@ -16,6 +16,21 @@ type entry struct {
 	Tool    string         `json:"tool"`
 	Args    map[string]any `json:"args"`
 	Created time.Time      `json:"created"`
+	// Who wrote it: the client, its session and checkout. A write is replayed
+	// only with the same client's credential, as the same client session.
+	Agent    string `json:"agent,omitempty"`
+	Key      string `json:"client_session,omitempty"`
+	Checkout string `json:"checkout,omitempty"`
+}
+
+// client is the client that queued the write; entries of 0.1.0-dev name it
+// only in their arguments.
+func (en entry) client() string {
+	if en.Agent != "" {
+		return en.Agent
+	}
+	agent, _ := en.Args["agent"].(string)
+	return agent
 }
 
 type rejected struct {
@@ -111,48 +126,60 @@ func (q queue) push(en entry) error {
 	})
 }
 
-// drain replays queued writes in order. It stops at the first transient
-// failure (memory still unreachable). A write the memory refuses is moved to
+// drain replays one client's queued writes in order; other clients' writes
+// wait for their own credential. It stops at the first transient failure
+// (memory still unreachable). A write the memory refuses is moved to
 // rejected.jsonl with the reason, never silently dropped or retried forever.
-func (q queue) drain(ctx context.Context, c Caller) (sent, left int, err error) {
+func (q queue) drain(ctx context.Context, c Caller, agent string) (sent, left int, err error) {
 	err = q.withLock(func() error {
 		list, e := q.read()
 		if e != nil || len(list) == 0 {
 			return e
 		}
-		keep := list
-		for i, en := range list {
-			_, ce := c.Call(ctx, en.Tool, en.Args)
+		keep := []entry{}
+		var failed error
+		stopped := false
+		for _, en := range list {
+			if stopped || en.client() != agent {
+				keep = append(keep, en)
+				continue
+			}
+			_, ce := c.As(en.Key, en.Checkout).Call(ctx, en.Tool, en.Args)
 			if ce == nil {
 				sent++
-				keep = list[i+1:]
 				continue
 			}
 			if Transient(ce) {
-				keep = list[i:]
-				break
+				stopped = true
+				keep = append(keep, en)
+				continue
 			}
-			f, oe := os.OpenFile(q.rejects(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-			if oe != nil {
-				keep = list[i:]
-				return oe
+			if e = q.reject(en, ce); e != nil {
+				stopped, failed = true, e
+				keep = append(keep, en)
 			}
-			b, _ := json.Marshal(rejected{en, ce.Error(), time.Now().UTC()})
-			_, we := f.Write(append(b, '\n'))
-			f.Close()
-			if we != nil {
-				keep = list[i:]
-				return we
-			}
-			keep = list[i+1:]
 		}
-		left = len(keep)
-		if sent == 0 && left == len(list) {
-			return nil
+		for _, en := range keep {
+			if en.client() == agent {
+				left++
+			}
 		}
-		return q.store(keep)
+		if len(keep) == len(list) {
+			return failed
+		}
+		return errors.Join(failed, q.store(keep))
 	})
 	return
+}
+
+func (q queue) reject(en entry, reason error) error {
+	f, e := os.OpenFile(q.rejects(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	b, _ := json.Marshal(rejected{en, reason.Error(), time.Now().UTC()})
+	_, e = f.Write(append(b, '\n'))
+	return errors.Join(e, f.Close())
 }
 
 // Pending reports queue size and rejected writes for the owner.
@@ -165,7 +192,21 @@ func Pending(d Dir) (pending, rejectedCount int) {
 	return len(list), rejectedCount
 }
 
-// Drain replays the queue now; it is the owner-facing retry command.
-func Drain(ctx context.Context, c Caller, d Dir) (sent, left int, err error) {
-	return queue{d}.drain(ctx, c)
+// QueuedClients lists the clients with queued writes, in queue order.
+func QueuedClients(d Dir) []string {
+	list, _ := queue{d}.read()
+	seen := map[string]bool{}
+	var out []string
+	for _, en := range list {
+		if c := en.client(); !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Drain replays one client's queued writes now, for the owner's retry command.
+func Drain(ctx context.Context, c Caller, d Dir, agent string) (sent, left int, err error) {
+	return queue{d}.drain(ctx, c, agent)
 }

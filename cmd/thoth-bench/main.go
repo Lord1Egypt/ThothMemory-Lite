@@ -250,6 +250,26 @@ func ops(ctx context.Context, s *sqlite.Store, dir string, n, writers int) (map[
 	}); err != nil {
 		return nil, err
 	}
+	// The same writes and briefing as one running agent makes them: bound to a
+	// checkout, on its own session (what the stdio server adds since 0.1.0).
+	scope := &memory.Scope{InstanceID: memory.NewID(), Checkout: dir, Identities: []string{"github.com/bench/ops"}}
+	sess, e := memory.CallScoped(ctx, s, p, scope, "start_session", memory.Input{ProjectID: project, OperationID: "bench-session", Agent: "bench", GitRevision: strings.Repeat("a", 40)})
+	if e != nil {
+		return nil, e
+	}
+	session := sess.(memory.Row)["id"].(string)
+	if out["append_event_scoped"], err = timeIt(func(i int) error {
+		_, e := memory.CallScoped(ctx, s, p, scope, "append_event", memory.Input{ProjectID: project, SessionID: session, OperationID: fmt.Sprintf("bench-scoped-%06d", i), Body: "benchmark progress event with some realistic length of text"})
+		return e
+	}); err != nil {
+		return nil, err
+	}
+	if out["get_project_context_scoped"], err = timeIt(func(int) error {
+		_, e := memory.CallScoped(ctx, s, p, scope, "get_project_context", memory.Input{ProjectID: project})
+		return e
+	}); err != nil {
+		return nil, err
+	}
 	// Concurrent writers, each with its own connection pool, like separate agents.
 	start := time.Now()
 	errs := make(chan error, writers)

@@ -33,6 +33,26 @@ checked manually in both directions against the original UltraLite 0.1.0 binary 
 (export from one, import into the other, then search the imported decisions); CI does not run it, because
 CI has no UltraLite binary.
 
+## From 0.1.0-dev to 0.1.0
+
+```bash
+thoth-lite backup                          # with the old executable; keeps a way back
+# replace the thoth-lite executable, then:
+thoth-lite doctor                          # upgrades the database and checks it
+thoth-lite instructions --dir PROJECT      # protocol v3 (or --scope user, as you installed it)
+thoth-lite hooks opencode --dir PROJECT    # only if you use the OpenCode plugin
+```
+
+Restart every agent afterwards: a server started by the old executable does not follow the new rules. Client
+registrations and Claude Code/Codex hooks need no change.
+
+Schema `004_session_isolation.sql` only adds tables. No existing row changes (tested by hashing every table),
+and unfinished sessions from before the upgrade stay resumable; no owner is invented for them. The file can no
+longer be opened by 0.1.0-dev; to go back, restore the backup with the old executable.
+
+An agent started in a repository can now only use that repository's project. If one of your agents works across
+several on purpose, see `--bind none` in [SESSION_ISOLATION.md](SESSION_ISOLATION.md).
+
 ## Between Lite versions
 
 Upgrading the executable upgrades the database on first open: new migrations are applied in one

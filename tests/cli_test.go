@@ -62,10 +62,18 @@ func run(t *testing.T, home string, stdin []byte, args ...string) (string, error
 	return out.String(), nil
 }
 
-// stdioAgent launches mcp-stdio exactly as a registered client does.
+// stdioAgent launches mcp-stdio exactly as a registered client does, from a
+// directory that is not a checkout: the project is the agent's to name.
 func stdioAgent(t *testing.T, home, client string) (*mcp.ClientSession, *exec.Cmd) {
 	t.Helper()
+	return stdioAgentIn(t, home, client, t.TempDir())
+}
+
+// stdioAgentIn launches it from dir, which binds the agent to dir's project.
+func stdioAgentIn(t *testing.T, home, client, dir string) (*mcp.ClientSession, *exec.Cmd) {
+	t.Helper()
 	cmd := exec.Command(liteBinary(t), "--data", home, "mcp-stdio", "--token-file", filepath.Join(home, ".secrets", client+"_token"))
+	cmd.Dir = dir
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cs, e := mcp.NewClient(&mcp.Implementation{Name: client, Version: "test"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
