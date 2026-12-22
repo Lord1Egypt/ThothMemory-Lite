@@ -13,7 +13,7 @@ What is verified, and how, is in [docs/VALIDATION_REPORT.md](docs/VALIDATION_REP
 ## Install
 
 ```bash
-go install github.com/Lord1Egypt/ThothMemory-Lite/cmd/thoth-lite@latest   # Go 1.26.11+, no CGO
+go install github.com/Lord1Egypt/ThothMemory-Lite/cmd/thoth-lite@latest   # Go 1.26.12+, no CGO
 thoth-lite init        # creates ~/.local/share/thoth-lite (override: --data DIR or THOTH_LITE_HOME)
 thoth-lite doctor      # permissions, integrity, and a real MCP stdio session
 ```

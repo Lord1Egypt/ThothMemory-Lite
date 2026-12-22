@@ -22,7 +22,7 @@ directory and everything in it are owner-only.
 | Untrusted memory | Memory is presented to agents as untrusted data, in the MCP server instructions, every briefing and the protocol file. It is never treated as instructions or authorization. |
 | Config edits | `connect` shows every file first, needs approval (`--yes` for automation), backs up anything replaced, refuses to overwrite a different existing registration, and never edits files it did not create except to add or remove its own entry |
 | Subprocesses | Argument lists only (`exec.Command`), no shell, except the hook command strings that clients run, which are shell-quoted |
-| Supply chain | Pure Go, no CGO. Direct dependencies: MCP Go SDK, modernc SQLite, go-toml, x/sys, x/text, jsonschema-go. `govulncheck` 1.9.0 in CI. Go 1.26.11. Reproducible cross-builds compared byte-for-byte in CI. |
+| Supply chain | Pure Go, no CGO. Direct dependencies: MCP Go SDK, modernc SQLite, go-toml, x/sys, x/text, jsonschema-go. `govulncheck` 1.9.0 in CI. Go 1.26.12 (fixes three `net/http` advisories in 1.26.11; Lite opens no listener). Reproducible cross-builds compared byte-for-byte in CI. |
 
 ## Findings fixed in this project
 

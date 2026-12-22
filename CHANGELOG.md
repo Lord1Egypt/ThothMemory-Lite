@@ -63,7 +63,7 @@ opened by 0.1.0-dev afterwards. An agent that works across several repositories 
   `thoth-lite`; default data directory is `~/.local/share/thoth-lite` (`THOTH_LITE_HOME`), separate from
   UltraLite's.
 - The shared behaviour suite now drives the MCP layer over in-memory transports instead of HTTP.
-- Go 1.26.11.
+- Go 1.26.12, which fixes GO-2026-7049, GO-2026-7051 and GO-2026-7052 in the standard library.
 
 ### Removed
 - PostgreSQL and MariaDB backends, the HTTP service and dashboard, Docker/Compose packaging and their
