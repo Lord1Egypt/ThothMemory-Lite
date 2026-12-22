@@ -57,13 +57,25 @@ func confirm(targets []string, yes bool) error {
 	}
 	return nil
 }
+
+// keepBackup stores old beside path. Two changes can fall into one clock tick
+// (Windows clocks are coarse); each still gets its own backup.
+func keepBackup(path string, old []byte, at time.Time) error {
+	name := path + ".thoth-backup-" + at.UTC().Format("20060102T150405.000000000")
+	e := exclusive(name, old)
+	for n := 2; errors.Is(e, os.ErrExist) && n <= 100; n++ {
+		e = exclusive(fmt.Sprintf("%s-%d", name, n), old)
+	}
+	return e
+}
+
 func save(path string, b []byte) error {
 	old, e := os.ReadFile(path)
 	if e == nil {
 		if string(old) == string(b) {
 			return nil
 		}
-		if e = exclusive(path+".thoth-backup-"+time.Now().UTC().Format("20060102T150405.000000000"), old); e != nil {
+		if e = keepBackup(path, old, time.Now()); e != nil {
 			return e
 		}
 	} else if !os.IsNotExist(e) {

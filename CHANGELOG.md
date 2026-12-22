@@ -41,6 +41,8 @@ opened by 0.1.0-dev afterwards. An agent that works across several repositories 
   cadence; installed for all eight clients in their native instruction files.
 
 ### Fixed
+- Two configuration changes in quick succession could fail on Windows with "The file exists", because their
+  backups got the same name.
 - `permissions` no longer makes `tokens.json` world-readable (0644 leftover from the Docker edition).
 - Lifecycle capture could hang an agent turn when the launcher left stdin open (OpenCode plugins); stdin is
   now closed by the plugins and read with a deadline.
