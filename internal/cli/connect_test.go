@@ -2,8 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOpenCodeEntryIsVersionAware(t *testing.T) {
@@ -94,5 +97,24 @@ func TestOpenCodeNewFileUsesV2OnOpenCode2(t *testing.T) {
 	schema, _, _, _ = OpenCodeEntry(map[string]any{"model": "a"}, "2.2.7", []string{"x"})
 	if schema != "legacy" {
 		t.Fatal("existing legacy file must keep its shape", schema)
+	}
+}
+
+func TestBackupsInOneClockTickAreAllKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	at := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	for _, body := range []string{"first", "second", "third"} {
+		if e := keepBackup(path, []byte(body), at); e != nil {
+			t.Fatal(e)
+		}
+	}
+	files, _ := filepath.Glob(path + ".thoth-backup-*")
+	seen := map[string]bool{}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		seen[string(b)] = true
+	}
+	if len(files) != 3 || len(seen) != 3 {
+		t.Fatal("backups overwritten or missing", files)
 	}
 }
