@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased (0.1.0-dev)
+## 0.1.0 (2026-12-22)
+
+First release.
+
+### Agents no longer interfere with each other
+
+Concurrent agents could be moved onto each other's project, session or task. Eight causes were reproduced and
+fixed; [docs/SESSION_ISOLATION.md](docs/SESSION_ISOLATION.md) lists them with their tests and the limits.
+
+- Every MCP server process is bound to the project of the checkout it starts in (`claude`, `codex`, `opencode`,
+  `commandcode`); calls naming another project are refused. `mcp-stdio` accepts `--bind auto|cwd|none` and
+  `--project-dir DIR`.
+- A session has one running owner and a task claim one running holder, even when agents share a credential.
+  Reusing another agent's `operation_id` no longer returns its session.
+- Lifecycle hooks follow the client's own session: two windows no longer share one, `cd` into another
+  repository no longer moves an agent there, and queued writes are replayed only by the client that wrote them.
+- Briefings list `running_sessions` and leave out running agents' notes and checkpoints.
+- New read tool `memory_get_session`; agent protocol v3; schema `004_session_isolation.sql`.
+- A server whose terminal is closed (SIGHUP) now shuts down cleanly.
+
+**If you used 0.1.0-dev:** back up, replace the executable, rerun `thoth-lite instructions` (and `thoth-lite
+hooks opencode` if you use it), then restart your agents. The database is upgraded on first open and cannot be
+opened by 0.1.0-dev afterwards. An agent that works across several repositories on purpose needs `--bind none`.
 
 ### Added
 - Command Code client (`thoth-lite connect commandcode`): user-scope registration in

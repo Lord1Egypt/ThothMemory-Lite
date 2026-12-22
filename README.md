@@ -7,7 +7,7 @@ as an MCP server and share one local memory: projects, sessions, checkpoints, ta
 evidence and handoffs. A new agent session picks up exactly where another agent, or another client, left off.
 There is no database server, no network listener, no Docker and no paid API.
 
-**Status: 0.1.0-dev, not released.** Successor to ThothMemory UltraLite 0.1.0 ([provenance](docs/PROVENANCE.md)).
+**Status: 0.1.0.** Successor to ThothMemory UltraLite 0.1.0 ([provenance](docs/PROVENANCE.md)).
 What is verified, and how, is in [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md).
 
 ## Install
@@ -18,8 +18,18 @@ thoth-lite init        # creates ~/.local/share/thoth-lite (override: --data DIR
 thoth-lite doctor      # permissions, integrity, and a real MCP stdio session
 ```
 
-Prebuilt archives for linux/amd64, linux/arm64, windows/amd64, darwin/arm64 and android/arm64 will be
-attached to releases. Android builds are cross-compiled and not runtime-tested.
+Or download the archive for your platform from
+[Releases](https://github.com/Lord1Egypt/thothmemory-lite/releases) (linux/amd64, linux/arm64, windows/amd64,
+darwin/arm64, android/arm64), check it against `SHA256SUMS`, and put `thoth-lite` on your `PATH`:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf thoth-lite-v0.1.0-linux-amd64.tar.gz
+install -m 755 thoth-lite-v0.1.0-linux-amd64/thoth-lite ~/.local/bin/
+```
+
+Android builds are cross-compiled and not runtime-tested. Upgrading from 0.1.0-dev:
+[docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#from-010-dev-to-010).
 
 ## Connect your agents
 
@@ -47,6 +57,14 @@ shared with Claude Code.
 different existing registration. The agent protocol tells agents to **record every step that changes the
 state of the work** (requests, decisions, failures, test runs, commits, task changes) and to checkpoint and
 hand off honestly. Per-client status, with evidence: [docs/CLIENT_COMPATIBILITY.md](docs/CLIENT_COMPATIBILITY.md).
+
+## Several agents at once
+
+Agents can run side by side, in different projects or in the same one. Each is bound to the project of the
+checkout it was started in and keeps its own session; a task is held by one running agent at a time. Decisions,
+issues and finished handoffs stay shared within a project. In one repository, give each agent its own
+`git worktree`: Lite warns about agents in the same checkout but cannot stop them editing the same file.
+Details and limits: [docs/SESSION_ISOLATION.md](docs/SESSION_ISOLATION.md).
 
 ## Day to day
 
@@ -83,6 +101,7 @@ See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md).
 | [DATABASE_SCHEMA](docs/DATABASE_SCHEMA.md), [SCHEMA_AUDIT](docs/SCHEMA_AUDIT.md) | tables, migrations, and why |
 | [CLIENT_COMPATIBILITY](docs/CLIENT_COMPATIBILITY.md) | nine clients, evidence per client, OpenCode 1.x/2.x |
 | [AUTOMATIC_MEMORY](docs/AUTOMATIC_MEMORY.md) | protocol, lifecycle capture, project resolution, handoffs |
+| [SESSION_ISOLATION](docs/SESSION_ISOLATION.md) | how concurrent agents are kept apart, causes fixed, limits |
 | [DISASTER_RECOVERY](docs/DISASTER_RECOVERY.md) | local backup, restore, new-machine recovery |
 | [SECURITY](docs/SECURITY.md) | model, controls, findings fixed |
 | [PERFORMANCE](docs/PERFORMANCE.md) | measured numbers vs UltraLite |

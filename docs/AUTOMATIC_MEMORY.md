@@ -2,7 +2,7 @@
 
 ThothMemory Lite keeps engineering context in two complementary ways:
 
-1. **Agent-written memory (all clients).** The agent protocol (`THOTH_LITE_AGENT_PROTOCOL.md`, v2), installed
+1. **Agent-written memory (all clients).** The agent protocol (`THOTH_LITE_AGENT_PROTOCOL.md`, v3), installed
    by `thoth-lite instructions` in every client's instruction file, requires the agent to resolve the
    project, start or resume a session, and **write to memory after every step that changes the state of the
    work**: requests, ideas, decisions, failures, findings, test runs, commits/CI and task changes. It must
@@ -24,9 +24,16 @@ ThothMemory Lite keeps engineering context in two complementary ways:
 Capture modes: `thoth-lite capture set off|metadata|prompts` (prompts needs `--yes`; prompts that look like
 credentials are never stored).
 
+## Which session an event belongs to
+
+Events are kept per client session, identified by the `session_id` in the Claude Code and Codex hook payload or
+passed by the OpenCode plugin. The first event fixes the session's checkout and project; later events stay there
+even if the agent changes directory. Two windows of one client therefore have two memory sessions, and a client
+that is resumed or compacted gets its own back. The identifier is stored only as a hash.
+
 ## How a checkout finds its project
 
-On every lifecycle event, capture resolves the project from Git, never from the folder name:
+At a session's first event, capture resolves the project from Git, never from the folder name:
 
 1. **The `origin` remote**, resolved with `memory_resolve_project`, which also matches identities the owner
    linked to a project.
@@ -53,7 +60,7 @@ These two failures from UltraLite are fixed and covered by `tests/registration_t
 | `project not registered; the start event registers it` | any event registers the project by its identity; end/idle never fabricate a session or completion |
 
 Failed writes that are transient (memory busy or unreachable) are queued in `DATA/capture/` (at most 200
-entries or 512 KiB) and replayed with their **original operation IDs** by the next event or by
+entries or 512 KiB) and replayed with their **original operation IDs** by the same client's next event or by
 `thoth-lite capture retry`, so a retry can never duplicate a record. A refused write (for example a
 credential-looking prompt, or a revoked credential) is reported and not retried.
 

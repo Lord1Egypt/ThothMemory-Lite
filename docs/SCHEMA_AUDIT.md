@@ -77,6 +77,16 @@ written when an MCP session first identifies the client. Classic clients send `i
 (for example the Go SDK 1.8 client using `server/discover`) carry the identity in each request's `_meta`;
 both are handled and both are tested.
 
+### `004_session_isolation.sql` — runtime identity (2026-12-22)
+
+**Requirement:** concurrent agents took over each other's sessions and tasks because the schema identified the
+credential but not the running agent ([SESSION_ISOLATION.md](SESSION_ISOLATION.md)).
+
+**Design:** three companion tables instead of columns on `sessions` and `tasks`, because this is local state
+that must not travel with exports or backups. `session_bindings` has a composite foreign key to
+`sessions(project_id,id)`, so a binding cannot point across projects. Checkpoint, file-lease, relation and tag
+tables from the same proposal were not added: nothing that stops the interference needs them.
+
 ## 3. Proposals rejected (with reasons)
 
 | Proposal | Decision | Reason |

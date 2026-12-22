@@ -3,7 +3,7 @@
 ```
 Claude Code ─┐                                    ┌─ thoth-lite connect / disconnect / integrations
 Codex CLI ───┤  each launches its own             │   (adapters: config files, verification)
-OpenCode ────┤  `thoth-lite mcp-stdio`            ├─ thoth-lite instructions (protocol v2 in each
+OpenCode ────┤  `thoth-lite mcp-stdio`            ├─ thoth-lite instructions (protocol v3 in each
 Antigravity ─┤  with its own token file           │   client's instruction file)
 Cline ───────┤            │                       └─ thoth-lite hooks / lifecycle (capture)
 Roo Code ────┤            ▼
@@ -31,6 +31,9 @@ are short-lived processes. They all open the same SQLite file:
   memory open. `restore` takes it exclusively, so it refuses while anything is connected.
 - **One write transaction at a time.** Writers use `BEGIN IMMEDIATE`, wait up to 250 ms per attempt, and
   retry within a 10 s budget (`THOTH_SQLITE_BUSY_MS`). WAL lets readers continue during writes.
+- **One agent per process.** At start the server works out which checkout it was launched in; that scope
+  (`internal/memory/scope.go`) decides which project, sessions and task claims its calls may touch. See
+  [SESSION_ISOLATION.md](SESSION_ISOLATION.md).
 - **Migrations** run on open, in one transaction, and only when needed: opening a current database takes no
   write lock.
 
@@ -40,11 +43,11 @@ are short-lived processes. They all open the same SQLite file:
 |---|---|
 | `cmd/thoth-lite` | CLI entry point: init, doctor, mcp-stdio, inspection, backup/restore, import-ultralite, projects, connect, integrations, hooks, capture |
 | `internal/lite` | Data directory, credentials resolution, stdio server wiring, backup/restore/import, lifecycle entry |
-| `internal/mcptools` | Tool contracts (26 tools), JSON schema validation, MCP server and session observer |
-| `internal/memory` | Domain rules: authorization, input bounds, revisions, evidence/attestation rules, briefing, search terms |
+| `internal/mcptools` | Tool contracts (27 tools), JSON schema validation, MCP server and session observer |
+| `internal/memory` | Domain rules: authorization, agent scope, input bounds, revisions, evidence/attestation rules, briefing, search terms |
 | `internal/sqlstore` | SQL for every read and write (shared engine-neutral code, SQLite dialect) |
 | `internal/sqlite` | Engine: connection settings, migrations and guards, integrity checks, snapshots, identity aliases, client integrations |
-| `internal/capture` | Lifecycle events → memory: project resolution, sessions, checkpoints, retry queue |
+| `internal/capture` | Lifecycle events → memory: project resolution, per-client-session state, checkpoints, retry queue |
 | `internal/cli` | Client adapters, instructions, hooks/plugins, permissions, private files, export/import CLI |
 | `internal/portable` | Portable project export/import format (version 1) |
 | `internal/contract` | Behaviour suite every change must pass, driven over in-memory MCP transports |

@@ -11,6 +11,7 @@ directory and everything in it are owner-only.
 | Per-client credentials | One random 256-bit token per client (`codex`, `claude`, `opencode`, `antigravity`, `cline`, `roo`, `cursor`, `continue`) plus `local-agent` and a read-only `local-reader`. Client configs contain the token **file path**, never the token. |
 | Constant-time token check | `subtle.ConstantTimeCompare` against `.secrets/tokens.json` |
 | Scopes | `thoth-lite permissions PRINCIPAL --projects UUID,… [--read-only]`, or `--revoke`. Read-only credentials never see write tools. Project-scoped credentials get `forbidden` for other projects, including `memory_resolve_project` for their identities. |
+| Agent isolation | Each server process is bound to its checkout's project; sessions and claims have one running owner. Coordination between agents of one user, not a defence against a malicious process of that user ([SESSION_ISOLATION.md](SESSION_ISOLATION.md)) |
 | Revocation is final | A revoked principal (token file kept, policy entry removed) is never recreated by `init` or `connect` (tested). |
 | Owner-only actions | Evidence attestation, identity linking/unlinking, restore: local CLI as the OS user, never through MCP |
 | File permissions | Data dir and `.secrets/` 0700; `memory.db`, `-wal`, `-shm`, tokens, policy and backups 0600 (`doctor` checks the data dir, `.secrets/` and `memory.db`); Windows: private owner-only DACLs |
@@ -27,6 +28,7 @@ directory and everything in it are owner-only.
 
 | Finding | Severity | Fix |
 |---|---|---|
+| Concurrent agents sharing a credential could be served another project's briefing, or another agent's session or task (eight causes) | High (integrity) | [SESSION_ISOLATION.md](SESSION_ISOLATION.md) |
 | `permissions` set `tokens.json` (all tokens) to mode 0644, a leftover from the Docker edition. The 0700 `.secrets` directory limited exposure to the owner, but the file mode was wrong. | Medium | Kept 0600; `EnsureCredential` also enforces it |
 | A launcher that left stdin open (OpenCode plugins via Node `execFile`) made `lifecycle` block, hanging the agent turn | Medium (availability) | Plugins spawn with stdin closed; stdin read with a deadline |
 | Restore moved live memory aside before checking schema compatibility | Medium (integrity) | Verify, then stage, migrate and check, then swap, with rollback |
