@@ -63,7 +63,8 @@ Inspect memory (read-only, as the local owner):
 
 Manage memory:
   backup [FILE]                 consistent online snapshot with SHA-256 sidecar
-  restore FILE [--confirm]      verify, then replace memory (previous file is kept)
+  restore FILE [--confirm]      verify only; with --confirm, also replace the
+                                memory (the previous file is kept)
   import-ultralite [--from DIR | --file DB]
                                 copy ThothMemory UltraLite memory into a new Lite data
                                 directory; the UltraLite files are only read
@@ -168,13 +169,18 @@ func run(ctx context.Context, args []string) error {
 		}
 		return e
 	case "restore":
-		if len(rest) < 1 {
+		confirmed := len(rest) == 2 && rest[1] == "--confirm"
+		// Verifying alone succeeds, so a mistyped --confirm must not pass for it.
+		if len(rest) != 1 && !confirmed {
 			return errors.New("restore FILE [--confirm]")
 		}
-		confirmed := len(rest) == 2 && rest[1] == "--confirm"
 		kept, e := lite.Restore(ctx, h, rest[0], confirmed)
 		if e != nil {
 			return e
+		}
+		if !confirmed {
+			fmt.Println("Backup verified; nothing was changed. To replace the current memory (it is kept as a .before-restore copy), rerun with --confirm.")
+			return nil
 		}
 		if kept != "" {
 			fmt.Printf("Restored. Previous memory kept at: %s\n", kept)

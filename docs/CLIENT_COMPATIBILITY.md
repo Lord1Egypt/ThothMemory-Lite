@@ -37,9 +37,21 @@ Every runtime check used isolated configuration directories (`CLAUDE_CONFIG_DIR`
 
 Added 2026-12-22 (Linux x86-64): two real Claude Code 2.1.354 processes, run at the same time in one repository
 with the hooks installed and no model access, got two separate memory sessions, and Claude Code started the MCP
-server in the session's directory with `CLAUDE_PROJECT_DIR` set to it. Codex, OpenCode, Command Code and the
-editor clients were not run again for 0.1.0; their isolation is covered by simulated clients (separate real
-server and hook processes) and, for the OpenCode plugins, contract tests in Node.
+server in the session's directory with `CLAUDE_PROJECT_DIR` set to it. For the other clients, isolation is covered
+by simulated clients (separate real server and hook processes) and, for the OpenCode plugins, contract tests in
+Node.
+
+Added 2026-12-23 (Linux x86-64/WSL2), 0.1.0 with newer clients:
+
+| Client | Version | Result |
+|---|---|---|
+| Claude Code | 2.1.357 | tool calls and observed session in a real model run (the handoff script); `claude mcp list` does not check servers in a folder it does not trust |
+| Codex CLI | 0.179.0 | tool calls and observed session in two real model runs; listed (`codex mcp list`) |
+| OpenCode 2.x | 2.3.0 | tool calls and observed session in a real free-model run |
+| Google Antigravity | agy 1.5.13 | listed (`agy mcp list`) in an isolated `HOME`; no tool call |
+| Command Code | 1.100.1 | listed (`commandcode mcp list`) in an isolated `HOME`; no tool call |
+
+Lifecycle hooks were not installed in these runs, and Cline, Roo Code, Cursor and Continue were not run.
 
 "Unit-tested" means the adapter's install/verify/uninstall cycle runs in CI against temporary
 directories, including preserving unrelated settings, backups, idempotency, refusing to replace a different

@@ -185,8 +185,12 @@ func TestLiteNativeCLIAndStdio(t *testing.T) {
 		t.Fatal(out)
 	}
 	backup := strings.TrimPrefix(strings.Split(out, "\n")[0], "Backup verified: ")
-	if _, e = run(t, home, nil, "restore", backup); e == nil {
-		t.Fatal("restore without --confirm succeeded")
+	// Verifying works while agents are connected and changes nothing.
+	if out, e = run(t, home, nil, "restore", backup); e != nil || !strings.Contains(out, "nothing was changed") {
+		t.Fatal("restore without --confirm must verify and succeed:", out, e)
+	}
+	if kept, _ := filepath.Glob(filepath.Join(home, "memory.db.before-restore-*")); len(kept) != 0 {
+		t.Fatal("restore without --confirm replaced the memory", kept)
 	}
 	for _, c := range racers {
 		_ = c.Process.Kill()

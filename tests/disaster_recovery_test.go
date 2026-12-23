@@ -75,8 +75,14 @@ func TestDisasterRecoveryOnACleanMachine(t *testing.T) {
 		t.Fatal(e)
 	}
 	machineB := filepath.Join(t.TempDir(), "machine-b", "memory")
-	if out, e := run(t, machineB, nil, "restore", backup); e == nil || !strings.Contains(out, "--confirm") {
-		t.Fatal("restore without --confirm must only verify:", out)
+	if out, e := run(t, machineB, nil, "restore", backup); e != nil || !strings.Contains(out, "--confirm") {
+		t.Fatal("restore without --confirm must verify and succeed:", out, e)
+	}
+	// A mistyped flag must not look like a successful restore.
+	for _, args := range [][]string{{"restore", backup, "--confrim"}, {"restore", backup, "--confirm", "extra"}, {"restore"}} {
+		if out, e := run(t, machineB, nil, args...); e == nil || !strings.Contains(out, "restore FILE [--confirm]") {
+			t.Fatalf("%v must be refused: %v %s", args, e, out)
+		}
 	}
 	if _, e := os.Stat(filepath.Join(machineB, "memory.db")); !os.IsNotExist(e) {
 		t.Fatal("unconfirmed restore wrote a database")
@@ -164,6 +170,9 @@ func TestRestoreRefusesBadBackupsWithoutTouchingMemory(t *testing.T) {
 		out, e := run(t, home, nil, "restore", tc.file, "--confirm")
 		if e == nil || !strings.Contains(out, tc.want) {
 			t.Errorf("%s: want refusal mentioning %q, got %v: %s", name, tc.want, e, out)
+		}
+		if out, e = run(t, home, nil, "restore", tc.file); e == nil || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: verifying must fail and mention %q, got %v: %s", name, tc.want, e, out)
 		}
 		if fileHash(t, live) != before {
 			t.Fatalf("%s: live memory changed by a refused restore", name)
