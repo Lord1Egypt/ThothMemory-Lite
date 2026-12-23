@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -135,4 +136,85 @@ func firstProject(t *testing.T, f fixture) string {
 		t.Fatal(out)
 	}
 	return strings.Fields(out)[0]
+}
+
+var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "SessionEnd"}
+
+// Hooks installed at user scope also run where there is no project: a plain
+// folder or a repository without a commit. They must stay quiet there.
+func TestHooksAreQuietWithoutACheckout(t *testing.T) {
+	empty := t.TempDir()
+	if out, e := exec.Command("git", "-C", empty, "init", "-q").CombinedOutput(); e != nil {
+		t.Fatal(string(out))
+	}
+	for name, dir := range map[string]string{"plain folder": t.TempDir(), "no commit": empty} {
+		f, hooks := hookedFixture(t, dir)
+		for _, event := range hookEvents {
+			// Claude Code names the folder its session started in.
+			if out, e := f.hook(hooks, event, `{"session_id":"s1"}`, "CLAUDE_PROJECT_DIR="+dir); e != nil || out != "" {
+				t.Errorf("%s: %s must do nothing, got %v: %s", name, event, e, out)
+			}
+		}
+		if n := f.sql("SELECT (SELECT COUNT(*) FROM projects)+(SELECT COUNT(*) FROM sessions)+(SELECT COUNT(*) FROM events)"); n != 0 {
+			t.Errorf("%s: %d rows recorded without a project", name, n)
+		}
+	}
+}
+
+// A session that started in a checkout is still recorded while the agent works
+// in a folder outside Git; one that started outside Git never picks up the
+// project of a checkout it visits.
+func TestHooksFollowTheSessionOutOfACheckout(t *testing.T) {
+	f, hooks := hookedFixture(t, gitFixture(t))
+	plain, repo := t.TempDir(), f.repo
+	if out, e := f.hook(hooks, "SessionStart", `{"session_id":"s1"}`, "CLAUDE_PROJECT_DIR="+repo); e != nil {
+		t.Fatal(out)
+	}
+	f.repo = plain
+	if out, e := f.hook(hooks, "PreCompact", `{"session_id":"s1"}`, "CLAUDE_PROJECT_DIR="+repo); e != nil {
+		t.Fatal(out)
+	}
+	if f.sql("SELECT COUNT(*) FROM records WHERE body LIKE 'Client is about to compact%'") != 1 {
+		t.Fatal("the session's checkpoint was lost outside its checkout")
+	}
+	f.repo = repo
+	if out, e := f.hook(hooks, "SessionStart", `{"session_id":"s2"}`, "CLAUDE_PROJECT_DIR="+plain); e != nil || out != "" {
+		t.Fatalf("a session from outside Git: %v: %s", e, out)
+	}
+	if n := f.sql("SELECT COUNT(*) FROM sessions"); n != 1 {
+		t.Fatal("sessions", n)
+	}
+}
+
+// Quiet is only for "no checkout": a checkout Git refuses to read is an error.
+func TestHooksReportAGitFailure(t *testing.T) {
+	f, hooks := hookedFixture(t, gitFixture(t))
+	out, e := f.hook(hooks, "SessionStart", `{}`, "GIT_TEST_ASSUME_DIFFERENT_OWNER=1")
+	if e == nil || !strings.Contains(out, "git cannot read this checkout") || !strings.Contains(out, "ownership") {
+		t.Fatalf("an unreadable checkout was ignored: %v: %s", e, out)
+	}
+}
+
+// Rerunning the installer adds nothing, also when the user guarded the hooks.
+func TestHooksInstallIsIdempotentBehindAGuard(t *testing.T) {
+	f, hooks := hookedFixture(t, gitFixture(t))
+	b, e := os.ReadFile(hooks)
+	if e != nil {
+		t.Fatal(e)
+	}
+	const start = `"command": "'`
+	if n := strings.Count(string(b), start); n != len(hookEvents) {
+		t.Fatalf("%d hook commands", n)
+	}
+	guarded := strings.ReplaceAll(string(b), start, `"command": "git rev-parse --verify -q HEAD || exit 0; '`)
+	if e = os.WriteFile(hooks, []byte(guarded), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if out, e := f.ul("", nil, "hooks", "claude", "--dir", f.repo, "--yes"); e != nil {
+		t.Fatal(out)
+	}
+	after, _ := os.ReadFile(hooks)
+	if n := strings.Count(string(after), " lifecycle claude "); n != len(hookEvents) {
+		t.Fatalf("%d hooks after reinstalling, want %d", n, len(hookEvents))
+	}
 }
