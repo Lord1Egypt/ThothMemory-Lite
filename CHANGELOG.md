@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2 (2026-12-23)
+
+### Fixed
+- Lifecycle hooks installed at user scope failed on every event in a folder that is not a Git checkout, or has
+  no commit yet. They now do nothing there. A checkout that Git refuses to read, or a missing Git, is still
+  reported, now with Git's own reason.
+- `thoth-lite hooks claude|codex` added a second set of hooks when the user had put a shell guard in front of the
+  installed ones. It now recognises them.
+
+The database schema and the agent protocol have not changed since 0.1.0. Installed hooks need no change: replace
+the executable and restart your agents. A guard of your own, such as `git rev-parse ... || exit 0;`, is no longer
+needed. Without it, a session's events are also recorded while the agent is in a folder outside Git.
+
 ## 0.1.1 (2026-12-23)
 
 ### Fixed

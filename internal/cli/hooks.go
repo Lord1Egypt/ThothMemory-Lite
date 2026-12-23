@@ -119,14 +119,16 @@ func HooksWith(ctx context.Context, args []string, launch []string, verify func(
 		if !ok {
 			return errors.New("existing hook event must be an array")
 		}
-		// Match this executable's own hook command exactly: an UltraLite hook for
-		// the same event (same "lifecycle agent phase" words) must not hide Lite's.
+		// Match this executable's own hook command, also behind a shell guard the
+		// user put before it. An UltraLite hook for the same event (same
+		// "lifecycle agent phase" words) must not hide Lite's.
 		found := false
 		for _, v := range list {
 			g, _ := v.(map[string]any)
 			hs, _ := g["hooks"].([]any)
 			for _, h := range hs {
-				if hm, ok := h.(map[string]any); ok && hm["command"] == command {
+				hm, _ := h.(map[string]any)
+				if c, _ := hm["command"].(string); strings.HasSuffix(c, command) {
 					found = true
 				}
 			}

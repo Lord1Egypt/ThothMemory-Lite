@@ -180,9 +180,29 @@ type repo struct{ head, branch, remote, identity, name, bound, top, common strin
 // never committed and each checkout keeps its own.
 const BindingKey = "thoth-lite.project"
 
+// errNoCheckout means there is no project here to record for, which is normal
+// for hooks installed at user scope. It is not reported when Git itself fails.
+var errNoCheckout = errors.New("not a Git checkout; select the project explicitly")
+
+// checkoutError tells "no checkout here" from a Git that cannot answer (not
+// installed, or a repository it refuses to read).
+func checkoutError(e error) error {
+	var exit *exec.ExitError
+	if !errors.As(e, &exit) {
+		return fmt.Errorf("cannot run git: %w", e)
+	}
+	msg := strings.TrimSpace(string(exit.Stderr))
+	if strings.Contains(msg, "not a git repository") || strings.Contains(msg, "must be run in a work tree") {
+		return errNoCheckout
+	}
+	line, _, _ := strings.Cut(msg, "\n")
+	return errors.New("git cannot read this checkout: " + line)
+}
+
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LC_ALL=C") // checkoutError reads the messages
 	b, e := cmd.Output()
 	return strings.TrimSpace(string(b)), e
 }
@@ -191,7 +211,10 @@ func detect(ctx context.Context, dir string) (repo, error) {
 	var r repo
 	var e error
 	if r.head, e = gitOut(ctx, dir, "rev-parse", "HEAD"); e != nil {
-		return r, errors.New("not a Git checkout with a commit; select the project explicitly")
+		if _, e = gitOut(ctx, dir, "rev-parse", "--show-toplevel"); e != nil {
+			return r, checkoutError(e)
+		}
+		return r, fmt.Errorf("%w (it has no commit yet)", errNoCheckout)
 	}
 	r.branch, _ = gitOut(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	return r, r.identify(ctx, dir)
@@ -215,12 +238,12 @@ func Checkout(ctx context.Context, dir string) (top string, identities []string,
 
 func (r *repo) identify(ctx context.Context, dir string) error {
 	var e error
-	if r.top, e = gitOut(ctx, dir, "rev-parse", "--show-toplevel"); e != nil || r.top == "" {
-		return errors.New("not a Git checkout; select the project explicitly")
+	if r.top, e = gitOut(ctx, dir, "rev-parse", "--show-toplevel"); e != nil {
+		return checkoutError(e)
 	}
 	r.top = filepath.Clean(r.top)
 	if r.common, e = gitOut(ctx, dir, "rev-parse", "--git-common-dir"); e != nil {
-		return errors.New("not a Git checkout; select the project explicitly")
+		return checkoutError(e)
 	}
 	if !filepath.IsAbs(r.common) {
 		r.common = filepath.Join(dir, r.common)
@@ -287,6 +310,9 @@ func Run(ctx context.Context, c Caller, d Dir, ev Event, out io.Writer) error {
 	var in payload
 	_ = json.Unmarshal(ev.Stdin, &in)
 	st, r, e := bind(ctx, d, &ev, in)
+	if errors.Is(e, errNoCheckout) {
+		return nil
+	}
 	if e != nil {
 		return e
 	}

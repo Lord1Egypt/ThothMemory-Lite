@@ -40,7 +40,10 @@ At a session's first event, capture resolves the project from Git, never from th
 2. **The checkout's binding** (`git config thoth-lite.project`, written by `thoth-lite projects init-local`)
    for repositories without a remote. It lives in `.git/config`, so it is never committed and each checkout
    keeps its own.
-3. If the identity is not in memory yet, **any** event registers it. The identity is the natural key, so
+3. A session that starts where there is no checkout, or no commit yet, has no project: its events do nothing
+   and report nothing, so hooks can be installed at user scope. A session that started in a checkout is still
+   recorded while its agent works outside it.
+4. If the identity is not in memory yet, **any** event registers it. The identity is the natural key, so
    this cannot create a duplicate. An end or idle event without a session is recorded as a metadata event
    only; it never creates or finishes a session.
 
