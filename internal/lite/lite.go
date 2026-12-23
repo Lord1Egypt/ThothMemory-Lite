@@ -324,7 +324,7 @@ func Backup(ctx context.Context, h Home, target string) (string, string, error) 
 // integrity, foreign-key and schema-compatibility checks AND a staged copy has
 // been migrated to this build's schema and checked again. It refuses while any
 // thoth-lite process has the memory open, keeps the replaced file beside it,
-// rolls back if the final swap fails, and requires explicit confirmation. On a
+// and rolls back if the final swap fails. Unless confirmed, it only verifies. On a
 // new machine the data directory may not exist yet; run init afterwards to
 // create credentials.
 func Restore(ctx context.Context, h Home, backup string, confirmed bool) (string, error) {
@@ -343,7 +343,7 @@ func Restore(ctx context.Context, h Home, backup string, confirmed bool) (string
 		return "", fmt.Errorf("backup cannot be restored by this thoth-lite: %w; nothing changed", e)
 	}
 	if !confirmed {
-		return "", errors.New("backup verified. Restore replaces the current memory (it is kept as a .before-restore copy); rerun with --confirm")
+		return "", nil
 	}
 	if e = os.MkdirAll(h.Dir, 0700); e != nil {
 		return "", e

@@ -196,6 +196,16 @@ func TestRuntimeChecksClassifyClientOutput(t *testing.T) {
 			t.Errorf("%s: %+v", id, r.Checks[1])
 		}
 	}
+	for line, want := range map[string]Check{
+		"thoth-lite: /opt/thoth-lite mcp-stdio - - Not checked (folder not trusted; run `claude` here)\n": {"client-runtime", "not-run", "claude mcp list: Not checked (folder not trusted; run `claude` here)"},
+		"thoth-lite: /opt/thoth-lite mcp-stdio - ✔ Connected\n":                                           {"client-runtime", "verified", "claude mcp list: connected"},
+		"thoth-lite: /opt/thoth-lite mcp-stdio - ✘ Failed to connect\n":                                   {"client-runtime", "failed", "claude mcp list: thoth-lite: /opt/thoth-lite mcp-stdio - ✘ Failed to connect"},
+	} {
+		env := fakeEnv(t, map[string]string{"claude": "2.1.357 (Claude Code)"}, map[string]string{"claude": line})
+		if got := (claudeAdapter{}).Verify(ctx, env, ScopeUser).Checks[1]; got != want {
+			t.Errorf("claude: got %+v, want %+v", got, want)
+		}
+	}
 	if (cursorAdapter{}).Verify(ctx, env, ScopeProject).Checks[1].Status != "not-run" {
 		t.Error("cursor runtime check should be not-run without cursor-agent")
 	}

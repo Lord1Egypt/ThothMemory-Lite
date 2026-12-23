@@ -17,10 +17,20 @@ The full suite, `go vet`, `gofmt`, `govulncheck` and the double cross-build run 
 [pull request 7](https://github.com/Lord1Egypt/thothmemory-lite/pull/7) for Linux amd64 and arm64, Windows and
 macOS.
 
-**Not verified for 0.1.0:** the isolation rules in real model-driven runs of any client; Codex, OpenCode,
-Command Code, Antigravity and the editor clients in real runs (`scripts/real-client-handoff.sh` needs
-authenticated clients and was not run); the Android build on a device. The original field incident left no traces
-and was not itself replayed. The checks below were made on 2026-11-12 and were not repeated by hand.
+Added 2026-12-23, on the released commit `ceb7739` (Linux x86-64/WSL2):
+
+| Check | Result |
+|---|---|
+| `scripts/real-client-handoff.sh`: Codex 0.179.0 → Claude Code 2.1.357 → OpenCode 2.3.0 → a fresh Codex session, real models, one after another | 6 of 6 checks pass |
+| Import of a real UltraLite memory (31 projects, 2,586 events) into a temporary copy | rows of every table identical, except the new credentials (`principals`) and `schema_migrations` |
+| Release archives compared with a separate local build | byte-identical on all 5 targets |
+| README commands run with the released linux/amd64 executable in an isolated `HOME` | pass, except `restore FILE` without `--confirm`, which exited 1 for a valid backup (fixed in 0.1.1) |
+
+For the handoff run, another memory server in the user's Codex configuration was disabled on the command line.
+
+**Not verified for 0.1.0:** the isolation rules with several real model-driven agents running at the same time;
+tool calls from Antigravity and Command Code; the editor clients in real runs; the Android build on a device. The
+original field incident left no traces and was not itself replayed. The checks below were made on 2026-11-12.
 
 ---
 

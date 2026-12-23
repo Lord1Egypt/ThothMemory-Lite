@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.1 (2026-12-23)
+
+### Fixed
+- `thoth-lite restore FILE` without `--confirm` reported a valid backup as an error and exited with status 1. It
+  now says the backup is verified and exits 0; a bad backup still fails. Unknown arguments, such as a mistyped
+  `--confirm`, are refused, so a script cannot mistake a verification for a restore.
+- `integrations doctor` reported Claude Code as `failed` in a folder Claude Code does not trust yet. Claude Code
+  does not check servers there, so the result is now `not-run`, with Claude Code's own reason.
+
+### Documentation
+- SECURITY lists the `commandcode` credential.
+- VALIDATION_REPORT and CLIENT_COMPATIBILITY include the real-client run of 2026-12-23.
+
+The database schema and the agent protocol are the same as in 0.1.0: replace the executable and restart your
+agents.
+
 ## 0.1.0 (2026-12-22)
 
 First release.

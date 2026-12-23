@@ -21,7 +21,7 @@ part of the backup.
 ## Restore
 
 ```bash
-thoth-lite restore FILE            # verify only; changes nothing
+thoth-lite restore FILE            # verify only; changes nothing; exits 0 if the backup is good
 thoth-lite restore FILE --confirm  # replace the current memory
 ```
 

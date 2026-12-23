@@ -340,6 +340,9 @@ func (a claudeAdapter) Verify(ctx context.Context, e Env, s Scope) Report {
 			return "verified", "connected"
 		case strings.Contains(l, "Pending approval"):
 			return "pending", "configured; waiting for approval in Claude Code"
+		case strings.Contains(l, "Not checked"):
+			// Claude Code does not start servers in a folder it does not trust.
+			return "not-run", l[strings.LastIndex(l, "Not checked"):]
 		}
 		return "failed", l
 	}))

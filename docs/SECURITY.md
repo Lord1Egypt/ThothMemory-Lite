@@ -8,7 +8,7 @@ directory and everything in it are owner-only.
 
 | Control | Implementation |
 |---|---|
-| Per-client credentials | One random 256-bit token per client (`codex`, `claude`, `opencode`, `antigravity`, `cline`, `roo`, `cursor`, `continue`) plus `local-agent` and a read-only `local-reader`. Client configs contain the token **file path**, never the token. |
+| Per-client credentials | One random 256-bit token per client (`codex`, `claude`, `opencode`, `antigravity`, `cline`, `roo`, `cursor`, `continue`, `commandcode`) plus `local-agent` and a read-only `local-reader`. Client configs contain the token **file path**, never the token. |
 | Constant-time token check | `subtle.ConstantTimeCompare` against `.secrets/tokens.json` |
 | Scopes | `thoth-lite permissions PRINCIPAL --projects UUID,… [--read-only]`, or `--revoke`. Read-only credentials never see write tools. Project-scoped credentials get `forbidden` for other projects, including `memory_resolve_project` for their identities. |
 | Agent isolation | Each server process is bound to its checkout's project; sessions and claims have one running owner. Coordination between agents of one user, not a defence against a malicious process of that user ([SESSION_ISOLATION.md](SESSION_ISOLATION.md)) |
