@@ -186,11 +186,14 @@ func TestHooksFollowTheSessionOutOfACheckout(t *testing.T) {
 	}
 }
 
-// Quiet is only for "no checkout": a checkout Git refuses to read is an error.
+// Quiet is only for "no checkout": a checkout Git cannot read is an error.
 func TestHooksReportAGitFailure(t *testing.T) {
 	f, hooks := hookedFixture(t, gitFixture(t))
-	out, e := f.hook(hooks, "SessionStart", `{}`, "GIT_TEST_ASSUME_DIFFERENT_OWNER=1")
-	if e == nil || !strings.Contains(out, "git cannot read this checkout") || !strings.Contains(out, "ownership") {
+	if e := os.WriteFile(filepath.Join(f.repo, ".git", "config"), []byte("damaged\n["), 0600); e != nil {
+		t.Fatal(e)
+	}
+	out, e := f.hook(hooks, "SessionStart", `{}`)
+	if e == nil || !strings.Contains(out, "git cannot read this checkout: fatal: bad config") {
 		t.Fatalf("an unreadable checkout was ignored: %v: %s", e, out)
 	}
 }
