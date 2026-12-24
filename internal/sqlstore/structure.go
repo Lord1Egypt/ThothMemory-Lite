@@ -15,7 +15,15 @@ func notSuperseded(r string) string {
 }
 
 // unresolved is true for records nothing current claims to have resolved.
-const unresolved = "NOT EXISTS(SELECT 1 FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.to_record_id=r.id AND m.relation='resolves' AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=f.id))"
+const unresolved = "(r.kind<>'issue' OR NOT EXISTS(SELECT 1 FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.to_record_id=r.id AND m.relation='resolves' AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=f.id)))"
+
+// currentWork selects the decisions and issues of a briefing from the latest
+// 40, newest first. Up to three that their author tagged critical come first
+// even if eight others are newer; more would let one agent fill the briefing.
+var currentWork = "WITH recent AS (SELECT r.id,r.created_at,EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=r.id AND t.tag='critical') AS critical FROM records r" +
+	" WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 40)," +
+	"ranked AS (SELECT id,critical AND ROW_NUMBER() OVER (PARTITION BY critical ORDER BY created_at DESC,id)<=3 AS leads FROM recent)" +
+	" SELECT " + prefixed("r", memory.RecordColumns) + " FROM ranked k JOIN records r ON r.id=k.id ORDER BY k.leads DESC,r.created_at DESC,r.id LIMIT 8"
 
 func (t tx) InsertCheckpoint(ctx context.Context, c memory.CheckpointInput) (int64, error) {
 	var n int64
@@ -123,11 +131,16 @@ func (t tx) NextFence(ctx context.Context, project string) (int64, error) {
 	return n, t.s.D.Wrap(e)
 }
 
-func ids(rows []memory.Row) ([]string, map[string]memory.Row) {
-	list, by := []string{}, map[string]memory.Row{}
+// ids lists the rows' IDs and finds rows by ID; a pinned record can be in a
+// briefing twice.
+func ids(rows []memory.Row) ([]string, map[string][]memory.Row) {
+	list, by := []string{}, map[string][]memory.Row{}
 	for _, r := range rows {
 		id := text(r["id"])
-		list, by[id] = append(list, id), r
+		if by[id] == nil {
+			list = append(list, id)
+		}
+		by[id] = append(by[id], r)
 	}
 	return list, by
 }
@@ -147,14 +160,15 @@ func (s *Store) structured(ctx context.Context, rows []memory.Row) error {
 		return e
 	}
 	for _, c := range found {
-		r := by[text(c["record_id"])]
-		r["sequence"], r["checkpoint_kind"] = c["sequence"], c["kind"]
-		if c["next_action"] != "" {
-			r["next_action"] = c["next_action"]
-		}
-		for _, k := range []string{"blockers", "task_ids", "evidence_ids"} {
-			if v, _ := c[k].([]any); len(v) > 0 {
-				r[k] = v
+		for _, r := range by[text(c["record_id"])] {
+			r["sequence"], r["checkpoint_kind"] = c["sequence"], c["kind"]
+			if c["next_action"] != "" {
+				r["next_action"] = c["next_action"]
+			}
+			for _, k := range []string{"blockers", "task_ids", "evidence_ids"} {
+				if v, _ := c[k].([]any); len(v) > 0 {
+					r[k] = v
+				}
 			}
 		}
 	}
@@ -178,9 +192,10 @@ func (s *Store) annotate(ctx context.Context, project string, hide []string, row
 		return e
 	}
 	for _, t := range tags {
-		r := by[text(t["record_id"])]
-		have, _ := r["tags"].([]string)
-		r["tags"] = append(have, text(t["tag"]))
+		for _, r := range by[text(t["record_id"])] {
+			have, _ := r["tags"].([]string)
+			r["tags"] = append(have, text(t["tag"]))
+		}
 	}
 	hidden, args := withoutNotesOf(hide, "f.", "f.kind")
 	flags, e := s.rows(ctx, s.DB, "SELECT DISTINCT m.to_record_id AS id,m.relation FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.project_id=? AND m.relation IN ('contradicts','resolves') AND m.to_record_id IN ("+in(len(list))+") AND "+notSuperseded("f")+hidden, append(append([]any{project}, anyArgs(list)...), args...)...)
@@ -188,10 +203,12 @@ func (s *Store) annotate(ctx context.Context, project string, hide []string, row
 		return e
 	}
 	for _, f := range flags {
-		if f["relation"] == "resolves" {
-			by[text(f["id"])]["resolved"] = true
-		} else {
-			by[text(f["id"])]["contradicted"] = true
+		for _, r := range by[text(f["id"])] {
+			if f["relation"] == "resolves" {
+				r["resolved"] = true
+			} else {
+				r["contradicted"] = true
+			}
 		}
 	}
 	return nil
@@ -259,23 +276,6 @@ func (s *Store) Pin(ctx context.Context, project, record string, on bool) error 
 		return s.D.Wrap(e)
 	}
 	return s.D.Wrap(t.Commit())
-}
-
-// currentWork picks the decisions and issues of a briefing from the latest
-// ones, newest first. Up to three that their author tagged critical come first
-// even if eight others are newer; more would let one agent fill the briefing.
-func currentWork(rows []memory.Row, limit int) []memory.Row {
-	out, rest := []memory.Row{}, []memory.Row{}
-	for _, r := range rows {
-		if truthy(r["is_critical"]) && len(out) < 3 {
-			out = append(out, r)
-		} else {
-			rest = append(rest, r)
-		}
-		delete(r, "is_critical")
-	}
-	out = append(out, rest...)
-	return out[:min(limit, len(out))]
 }
 
 // Metric is a set of counters of one tool, see schema 9.

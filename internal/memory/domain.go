@@ -167,7 +167,7 @@ func validate(a Input) error {
 		return errors.New("git_revision must be a full commit SHA")
 	}
 	if len(a.Body) > 8000 || len(a.Title) > 500 || len(a.Query) > 500 || len(a.Agent) > 100 || len(a.Branch) > 500 || len(a.Locator) > 2000 || len(a.ArtifactDigest) > 200 || len(a.Kind) > 100 {
-		return errors.New("input exceeds limit")
+		return errors.New("input exceeds limit: body 8000, locator 2000, title, query and branch 500, artifact_digest 200, agent and kind 100")
 	}
 	if a.Offset < 0 || a.Offset > 10000 || a.Limit < 0 || a.Limit > 100 {
 		return errors.New("invalid pagination: limit <=100, offset <=10000")

@@ -55,8 +55,12 @@ var Contracts = []Contract{
 func Schema(c Contract) map[string]any {
 	props := map[string]any{}
 	for _, k := range strings.Fields(c.Required + " " + c.Optional) {
-		p := map[string]any{"type": "string", "maxLength": 8000}
+		// Lengths are checked by the service. Only the one an agent may run
+		// into is announced: every byte here is in the context of every agent.
+		p := map[string]any{"type": "string"}
 		switch k {
+		case "body":
+			p["maxLength"] = 8000
 		case "expected_revision", "limit", "offset":
 			p = map[string]any{"type": "integer", "minimum": 0}
 			if k == "expected_revision" {

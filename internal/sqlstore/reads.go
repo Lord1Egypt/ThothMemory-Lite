@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/memory"
@@ -167,7 +168,7 @@ func (s *Store) Context(ctx context.Context, project string, hide []string) (map
 		"sessions":             "SELECT " + memory.SessionColumns + sessionStatus + " FROM sessions WHERE project_id=? ORDER BY started_at DESC,id LIMIT 4",
 		"checkpoints":          "SELECT " + memory.RecordColumns + " FROM records WHERE project_id=? AND session_id IS NOT NULL AND kind='observation'" + notHidden("checkpoints", "session_id", "") + " ORDER BY created_at DESC,id LIMIT 4",
 		"handoff":              "SELECT " + memory.RecordColumns + " FROM records WHERE project_id=? AND kind='handoff' ORDER BY created_at DESC,id LIMIT 1",
-		"decisions_and_issues": "SELECT " + prefixed("r", memory.RecordColumns) + ",EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=r.id AND t.tag='critical') AS is_critical FROM records r WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 40",
+		"decisions_and_issues": currentWork,
 		"ideas_and_notes":      "SELECT " + prefixed("r", memory.RecordColumns) + " FROM records r WHERE r.project_id=? AND r.kind IN ('idea','note')" + notHidden("ideas_and_notes", "r.session_id", "r.kind='note' AND r.session_id IS NOT NULL AND ") + " AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) ORDER BY r.created_at DESC,r.id LIMIT 8",
 		"evidence":             "SELECT " + prefixed("e", memory.EvidenceColumns) + ",EXISTS(SELECT 1 FROM attestations x WHERE x.evidence_id=e.id) AS owner_attested FROM evidence e WHERE e.project_id=? ORDER BY e.created_at DESC,e.id LIMIT 8",
 	}
@@ -177,21 +178,12 @@ func (s *Store) Context(ctx context.Context, project string, hide []string) (map
 		if e != nil {
 			return nil, e
 		}
-		switch name {
-		case "decisions_and_issues":
-			v = currentWork(v, 8)
-			e = s.annotate(ctx, project, hide, v)
-		case "pinned", "ideas_and_notes":
-			e = s.annotate(ctx, project, hide, v)
-		case "checkpoints", "handoff":
-			e = s.structured(ctx, v)
-		}
-		if e != nil {
-			return nil, e
-		}
 		out[name] = v
 	}
-	return out, nil
+	if e := s.annotate(ctx, project, hide, slices.Concat(out["pinned"], out["decisions_and_issues"], out["ideas_and_notes"])); e != nil {
+		return nil, e
+	}
+	return out, s.structured(ctx, slices.Concat(out["checkpoints"], out["handoff"]))
 }
 
 // Overview selects per-project facts in one query, then loads the referenced

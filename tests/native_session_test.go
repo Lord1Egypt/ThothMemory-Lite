@@ -294,11 +294,20 @@ func TestCompactionKeepsTheAgentsCheckpoint(t *testing.T) {
 	p := w.project("alpha")
 	n.ok("checkpoint_session", progress(p, sess, "real-progress", head, 1, "REAL-PROGRESS: parser half done"))
 	n.ok("checkpoint_session", progress(p, sess, "legacy-remark", head, 2, "Client is about to compact its context at 000000000000. Metadata only: as 0.1.2 wrote it."))
+	w.edit("DROP TRIGGER immutable_checkpoints_delete", "DELETE FROM checkpoints") // 0.1.2 left only the records
+	keeps := func(want string) {
+		t.Helper()
+		if out := n.ok("get_session", map[string]any{"project_id": p, "session_id": sess}); !strings.Contains(out, want) {
+			t.Fatal("the agent's checkpoint is hidden after a compaction:", out)
+		}
+	}
+	keeps("REAL-PROGRESS")
 	n.mustHook("checkpoint", "talk", nil)
 	n.mustHook("compacted", "talk", nil)
-	if out := n.ok("get_session", map[string]any{"project_id": p, "session_id": sess}); !strings.Contains(out, "REAL-PROGRESS") {
-		t.Fatal("the agent's checkpoint is hidden after a compaction:", out)
-	}
+	keeps("REAL-PROGRESS")
+	n.ok("checkpoint_session", progress(p, sess, "more-progress", head, 5, "MORE-PROGRESS: parser done"))
+	n.mustHook("checkpoint", "talk", nil)
+	keeps("MORE-PROGRESS")
 }
 
 // ---- The OpenCode 1 plugin, which these versions need because their requests
