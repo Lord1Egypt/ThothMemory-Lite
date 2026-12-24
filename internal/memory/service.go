@@ -153,11 +153,13 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 	case "list_tasks", "get_task":
 		return b.Tasks(ctx, a.ProjectID, a.TaskID, a.State, a.Limit, a.Offset)
 	case "get_recent_activity":
-		hide, e := othersRunning(ctx, b, scope, a.ProjectID)
-		if e != nil {
-			return nil, e
-		}
-		return b.Activity(ctx, a.ProjectID, a.TaskID, hide, a.Limit, a.Offset)
+		return snapshot(ctx, b, func(r Reader) ([]Row, error) {
+			hide, e := othersRunning(ctx, r, scope, a.ProjectID)
+			if e != nil {
+				return nil, e
+			}
+			return r.Activity(ctx, a.ProjectID, a.TaskID, hide, a.Limit, a.Offset)
+		})
 	case "get_latest_handoff":
 		return b.LatestHandoff(ctx, a.ProjectID)
 	case "search":
@@ -171,24 +173,26 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 				*f.t = &v
 			}
 		}
-		var e error
-		if q.Hide, e = othersRunning(ctx, b, scope, a.ProjectID); e != nil {
-			return nil, e
-		}
-		rows, e := b.Search(ctx, a.ProjectID, q)
-		if e != nil || a.ExactID == "" || len(rows) != 1 {
-			return rows, e
-		}
-		if near, e := related(ctx, b, a.ProjectID, a.ExactID, q.Hide); e != nil {
-			return nil, e
-		} else if len(near) > 0 {
-			rows[0]["related"] = near
-		}
-		return rows, nil
+		return snapshot(ctx, b, func(r Reader) ([]Row, error) {
+			var e error
+			if q.Hide, e = othersRunning(ctx, r, scope, a.ProjectID); e != nil {
+				return nil, e
+			}
+			rows, e := r.Search(ctx, a.ProjectID, q)
+			if e != nil || a.ExactID == "" || len(rows) != 1 {
+				return rows, e
+			}
+			if near, e := related(ctx, r, a.ProjectID, a.ExactID, q.Hide); e != nil {
+				return nil, e
+			} else if len(near) > 0 {
+				rows[0]["related"] = near
+			}
+			return rows, nil
+		})
 	case "get_project_context", "get_project_summary":
 		return projectContext(ctx, b, scope, a)
 	case "get_session":
-		return sessionView(ctx, b, scope, a)
+		return snapshot(ctx, b, func(r Reader) (any, error) { return sessionView(ctx, r, scope, a) })
 	}
 	if DashboardViews[tool] && tool != "overview" && tool != "status" {
 		return explore(ctx, b, a, strings.TrimPrefix(tool, "explore_"))

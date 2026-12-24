@@ -5,7 +5,7 @@
 ### Agents are identified by their client, not by what the model passes
 
 An independent audit of 0.1.2 found that agents sharing one MCP server process were kept apart only by the
-session ID the model chose. [docs/SESSION_ISOLATION.md](docs/SESSION_ISOLATION.md) lists the eight defects found
+session ID the model chose. [docs/SESSION_ISOLATION.md](docs/SESSION_ISOLATION.md) lists the nine defects found
 with the tests that reproduce them, and [ADR 1](docs/adr/0001-agent-identity.md) explains the design.
 
 - Every session of OpenCode, Codex and Claude Code is its own agent, also over a shared server.

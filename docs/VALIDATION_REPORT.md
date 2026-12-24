@@ -40,6 +40,12 @@ wrong, not Lite. After a call lost to a killed server, the simulated agent went 
 Lite's refusal was correct. The old test reproduced it at a higher kill rate (7 in 398 kills), the corrected one did
 not (0 in 364). The table is the full rerun with the corrected test.
 
+**A later run in CI found a real defect**
+([run 51622687742](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51622687742), 32 agents): once in 31,041
+calls, a briefing showed the checkpoint of an agent that had started while the briefing was being put together. The
+table above had not caught it. It is defect 9 in [SESSION_ISOLATION.md](SESSION_ISOLATION.md); the running agents and
+their work are now read from one database snapshot, and `TestAgentStartsWhileAnotherReads` forces the situation.
+
 ### Real clients at the same time
 
 `scripts/real-client-concurrency.sh`: 10 agents with real models in one checkout, one memory and two projects: 3

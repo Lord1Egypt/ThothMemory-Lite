@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/cli"
+	"github.com/Lord1Egypt/ThothMemory-Lite/internal/memory"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -384,4 +386,66 @@ func TestServerSharedBetweenDirectories(t *testing.T) {
 	n := openCode(t, w.server("opencode", alpha), "ses_beta")
 	p := w.register(n.cs, "alpha")
 	n.refused("a session of another directory", "start_session", map[string]any{"project_id": p, "operation_id": "start-beta", "agent": "opencode", "git_revision": head})
+}
+
+// interrupted lets something happen right after the running agents were listed.
+type interrupted struct {
+	memory.Backend
+	then func()
+}
+
+type interruptedReader struct {
+	memory.Reader
+	then func()
+}
+
+func (b interrupted) Snapshot(ctx context.Context, f func(memory.Reader) error) error {
+	return b.Backend.Snapshot(ctx, func(r memory.Reader) error { return f(interruptedReader{r, b.then}) })
+}
+
+func (r interruptedReader) SessionStates(ctx context.Context, project string) ([]memory.SessionState, error) {
+	v, e := r.Reader.SessionStates(ctx, project)
+	r.then()
+	return v, e
+}
+
+// An agent that starts, or writes, while another one is reading must not be
+// taken for one that has gone. Found by TestConcurrentAgents, once in 31,000 calls.
+func TestAgentStartsWhileAnotherReads(t *testing.T) {
+	ctx := context.Background()
+	b, who := setup(t)
+	head := strings.Repeat("a", 40)
+	p := call(t, b, who, "create_project", memory.Input{Name: "alpha", Repository: "https://github.com/thoth-lite-test/alpha"}).(memory.Row)["id"].(string)
+	agent := func(name string) func(memory.Backend, string, memory.Input) string {
+		scope := &memory.Scope{InstanceID: memory.NewID(), NativeKey: name}
+		return func(b memory.Backend, tool string, a memory.Input) string {
+			t.Helper()
+			a.ProjectID = p
+			v, e := memory.CallScoped(ctx, b, who, scope, tool, a)
+			if e != nil {
+				t.Fatalf("%s %s: %v", name, tool, e)
+			}
+			return flat(t, v)
+		}
+	}
+	reader := agent("reader")
+	reader(b, "start_session", memory.Input{OperationID: "start-reader", Agent: "claude", GitRevision: head})
+	for n, read := range []struct {
+		tool string
+		in   memory.Input
+	}{{"get_project_context", memory.Input{}}, {"get_recent_activity", memory.Input{}}, {"search", memory.Input{Query: "PRIVATE"}}} {
+		happened := false
+		out := reader(interrupted{b, func() {
+			if happened {
+				return
+			}
+			happened = true
+			other := agent(fmt.Sprint("newcomer-", n))
+			s := idPattern.FindStringSubmatch(other(b, "start_session", memory.Input{OperationID: fmt.Sprint("start-newcomer-", n), Agent: "claude", GitRevision: head}))[1]
+			other(b, "checkpoint_session", memory.Input{SessionID: s, OperationID: fmt.Sprint("checkpoint-newcomer-", n), ExpectedRevision: 1, GitRevision: head, Body: "PRIVATE to a running agent"})
+		}}, read.tool, read.in)
+		if !happened || strings.Contains(out, "PRIVATE to") {
+			t.Errorf("%s (interrupted: %v) shows the work of an agent that started meanwhile: %s", read.tool, happened, out)
+		}
+	}
 }
