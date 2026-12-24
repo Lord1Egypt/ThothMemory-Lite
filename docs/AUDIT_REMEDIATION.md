@@ -12,7 +12,7 @@ asked for, what was done for 0.2.0, and what proves it. As of 2026-12-24, before
 
 | Objective | State | Evidence |
 |---|---|---|
-| Reproduce the audit's findings on 0.1.2 first | Verified | 8 `TestAudit…` tests fail there and pass now ([SESSION_ISOLATION.md](SESSION_ISOLATION.md)) |
+| Reproduce the audit's findings on 0.1.2 first | Verified | 8 `TestAudit…` tests fail there and pass now. Nine defects in all, with their causes: [SESSION_ISOLATION.md](SESSION_ISOLATION.md) |
 | Identity that does not depend on what a model passes | Verified for Claude Code, Codex, OpenCode 1 and 2. **Partial** for the others: one server process counts as one agent, and how they map sessions to processes is not known | [ADR 1](adr/0001-agent-identity.md), [CLIENT_COMPATIBILITY.md](CLIENT_COMPATIBILITY.md) |
 | Fail closed when a shared server is not told who is calling | Verified for OpenCode. Codex falls back to one agent per server if it ever stops sending its session ID | `TestAuditSharedServerWithoutIdentityFailsClosed` |
 | Sharing and explicit handoffs still work | Verified | `TestConcurrentAgents`, the contract tests, the real-client run |
@@ -42,6 +42,11 @@ asked for, what was done for 0.2.0, and what proves it. As of 2026-12-24, before
 | Backup and restore | `TestDisasterRecoveryOnACleanMachine`, `TestRestoreRefusesBadBackupsWithoutTouchingMemory` |
 | Export and import round trip | `TestPortableSQLiteRoundTrip`, `TestExportCarriesTheNewRows` |
 | Reproducible builds of five targets | job `cross-build` |
+
+Runs: [51625356238](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51625356238) for `c57768f` (part 1; the macOS job had to be repeated because GitHub had no
+machine free) and [51625467388](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51625467388) for `e74ab42` (part 2). Failed on the way:
+[51621825702](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51621825702) (no process identity on Windows, fixed) and
+[51622687742](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51622687742) (defect 9, fixed).
 
 ## Attacks that were tried
 
