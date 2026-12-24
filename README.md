@@ -108,8 +108,10 @@ See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md).
 | [Decisions](docs/adr) | why identity, checkpoints, leases, relations, priorities and metrics work as they do |
 | [DISASTER_RECOVERY](docs/DISASTER_RECOVERY.md) | local backup, restore, new-machine recovery |
 | [SECURITY](docs/SECURITY.md) | model, controls, findings fixed |
-| [PERFORMANCE](docs/PERFORMANCE.md) | measured numbers vs UltraLite |
+| [PERFORMANCE](docs/PERFORMANCE.md) | measured numbers, also against earlier versions |
 | [VALIDATION_REPORT](docs/VALIDATION_REPORT.md), [RELEASE_CHECKLIST](docs/RELEASE_CHECKLIST.md) | evidence and release gates |
+| [AUDIT_REMEDIATION](docs/AUDIT_REMEDIATION.md) | what the audit of 0.1.2 asked for, and the state of each item |
+| [DISTRIBUTION](docs/DISTRIBUTION.md) | Agent Skill, MCP registry metadata, what registries ask for |
 
 ## License
 
