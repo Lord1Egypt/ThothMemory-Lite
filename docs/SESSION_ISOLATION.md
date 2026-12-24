@@ -30,7 +30,7 @@ session with `6903516`, two separate ones now.
 ## What an independent audit of 0.1.2 found
 
 The audit named three weaknesses and warned that there could be more. All were reproduced on 0.1.2 (`1346617`)
-before anything was changed; the tests named here fail there. Four more defects turned up on the way.
+before anything was changed; the tests named here fail there. Five more defects turned up on the way.
 
 | # | Defect in 0.1.2 | Effect | Test |
 |---|---|---|---|
@@ -42,6 +42,7 @@ before anything was changed; the tests named here fail there. Four more defects 
 | 6 | *Not in the audit:* a repeated `claim_task` got the stored answer "claimed", whoever asked | Two agents believed they held one task, also on separate servers | `TestAuditReplayedClaimMakesTwoHolders` |
 | 7 | *Not in the audit:* after a crash the claim still belonged to the dead server process | The same session was locked out of its own task for up to 15 minutes | `TestClaimSurvivesACrash` |
 | 8 | *Not in the audit:* the hook that runs before a compaction stored its remark as the latest checkpoint | `get_session`, which agents are told to call afterwards, returned that remark and not their progress | `TestCompactionKeepsTheAgentsCheckpoint` |
+| 9 | *Not in the audit:* a briefing listed the running agents and read their work in separate steps | The checkpoint of an agent that started in between was shown to others. `TestConcurrentAgents` hit this once in 31,000 calls, in CI | `TestAgentStartsWhileAnotherReads` |
 
 The design is in [ADR 1](adr/0001-agent-identity.md). `TestConcurrentAgents` runs honest and hostile agents of
 three kinds of client together, kills servers and takes backups meanwhile, and compares the database with a

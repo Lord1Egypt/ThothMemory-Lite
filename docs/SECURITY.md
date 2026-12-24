@@ -29,7 +29,7 @@ directory and everything in it are owner-only.
 | Finding | Severity | Fix |
 |---|---|---|
 | Concurrent agents sharing a credential could be served another project's briefing, or another agent's session or task (eight causes) | High (integrity) | [SESSION_ISOLATION.md](SESSION_ISOLATION.md) |
-| Agents of one client that share a server process, or whose hooks opened a session the server could not match, were told apart only by the session ID the model passed; stored work of running agents leaked through search and activity (eight defects, found by an audit of 0.1.2) | High (integrity) | [SESSION_ISOLATION.md](SESSION_ISOLATION.md), [ADR 1](adr/0001-agent-identity.md) |
+| Agents of one client that share a server process, or whose hooks opened a session the server could not match, were told apart only by the session ID the model passed; stored work of running agents leaked through search and activity (nine defects, found by and after an audit of 0.1.2) | High (integrity) | [SESSION_ISOLATION.md](SESSION_ISOLATION.md), [ADR 1](adr/0001-agent-identity.md) |
 | `permissions` set `tokens.json` (all tokens) to mode 0644, a leftover from the Docker edition. The 0700 `.secrets` directory limited exposure to the owner, but the file mode was wrong. | Medium | Kept 0600; `EnsureCredential` also enforces it |
 | A launcher that left stdin open (OpenCode plugins via Node `execFile`) made `lifecycle` block, hanging the agent turn | Medium (availability) | Plugins spawn with stdin closed; stdin read with a deadline |
 | Restore moved live memory aside before checking schema compatibility | Medium (integrity) | Verify, then stage, migrate and check, then swap, with rollback |

@@ -111,13 +111,13 @@ func (t tx) SetClaimHolder(ctx context.Context, project, task, instance, session
 func (s *Store) SessionStates(ctx context.Context, project string) ([]memory.SessionState, error) {
 	now := time.Now()
 	c := s.cutoff(now)
-	r, e := s.rows(ctx, s.DB, "SELECT * FROM (SELECT o.*,ROW_NUMBER() OVER (ORDER BY live DESC,seen_at DESC,id) AS n FROM (SELECT s.id,s.agent_id,s.branch,MAX(b.last_seen_at,COALESCE(i.last_seen_at,'')) AS seen_at,"+bindingColumns+
+	r, e := s.rows(ctx, s.q(), "SELECT * FROM (SELECT o.*,ROW_NUMBER() OVER (ORDER BY live DESC,seen_at DESC,id) AS n FROM (SELECT s.id,s.agent_id,s.branch,MAX(b.last_seen_at,COALESCE(i.last_seen_at,'')) AS seen_at,"+bindingColumns+
 		" FROM session_bindings b JOIN sessions s ON s.id=b.session_id LEFT JOIN agent_instances i ON i.id=b.instance_id"+
 		" WHERE b.project_id=? AND s.finished_at IS NULL) o) WHERE live OR n<=50 ORDER BY n", c, c, project)
 	if e != nil || len(r) == 0 {
 		return nil, e
 	}
-	claims, e := s.rows(ctx, s.DB, "SELECT h.task_id,h.session_id FROM task_claim_holders h JOIN tasks t ON t.id=h.task_id WHERE h.project_id=? AND h.session_id IS NOT NULL AND t.claimed_by IS NOT NULL AND t.claim_expires_at>=? ORDER BY h.task_id", project, s.D.Time(now))
+	claims, e := s.rows(ctx, s.q(), "SELECT h.task_id,h.session_id FROM task_claim_holders h JOIN tasks t ON t.id=h.task_id WHERE h.project_id=? AND h.session_id IS NOT NULL AND t.claimed_by IS NOT NULL AND t.claim_expires_at>=? ORDER BY h.task_id", project, s.D.Time(now))
 	if e != nil {
 		return nil, e
 	}
@@ -141,11 +141,11 @@ const sessionStatus = ",CASE WHEN finished_at IS NULL THEN 'incomplete' ELSE 'fi
 const ownCheckpoint = "(title='" + memory.CheckpointTitle + "' AND body NOT LIKE 'Client is about to compact its context at %' AND body NOT LIKE 'Client compacted its context at %' AND body NOT LIKE 'Client session ended at %')"
 
 func (s *Store) Session(ctx context.Context, project, session string) (memory.Row, memory.Row, error) {
-	r, e := s.rows(ctx, s.DB, "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=?", project, session)
+	r, e := s.rows(ctx, s.q(), "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=?", project, session)
 	if e != nil || len(r) == 0 {
 		return nil, nil, e
 	}
-	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,created_at DESC,id LIMIT 1", project, session)
+	c, e := s.rows(ctx, s.q(), "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,created_at DESC,id LIMIT 1", project, session)
 	if e != nil || len(c) == 0 {
 		return r[0], nil, e
 	}
@@ -165,7 +165,7 @@ func (s *Store) OwnSession(ctx context.Context, project, session, principal, nat
 	if !restarted && b.Live && b.Process != "" && process != "" && b.Process != process {
 		return nil, nil
 	}
-	r, e := s.rows(ctx, s.DB, "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=? AND principal_id=? AND finished_at IS NULL", project, session, principal)
+	r, e := s.rows(ctx, s.q(), "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=? AND principal_id=? AND finished_at IS NULL", project, session, principal)
 	if e != nil || len(r) == 0 {
 		return nil, e
 	}

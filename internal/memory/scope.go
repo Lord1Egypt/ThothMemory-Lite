@@ -394,7 +394,13 @@ func (s *Scope) hidden(states []SessionState) (hide []string) {
 	return hide
 }
 
-func othersRunning(ctx context.Context, b Backend, s *Scope, project string) ([]string, error) {
+// snapshot is Backend.Snapshot for a function with a result.
+func snapshot[T any](ctx context.Context, b Backend, f func(Reader) (T, error)) (v T, e error) {
+	e = b.Snapshot(ctx, func(r Reader) (e error) { v, e = f(r); return e })
+	return v, e
+}
+
+func othersRunning(ctx context.Context, b Reader, s *Scope, project string) ([]string, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -403,12 +409,13 @@ func othersRunning(ctx context.Context, b Backend, s *Scope, project string) ([]
 }
 
 // scopedContext annotates a briefing with who is running what.
-func scopedContext(ctx context.Context, b Backend, s *Scope, project string) (map[string][]Row, []SessionState, error) {
-	states, e := b.SessionStates(ctx, project)
-	if e != nil {
-		return nil, nil, e
-	}
-	sections, e := b.Context(ctx, project, s.hidden(states))
+func scopedContext(ctx context.Context, b Backend, s *Scope, project string) (sections map[string][]Row, states []SessionState, e error) {
+	e = b.Snapshot(ctx, func(r Reader) (e error) {
+		if states, e = r.SessionStates(ctx, project); e == nil {
+			sections, e = r.Context(ctx, project, s.hidden(states))
+		}
+		return e
+	})
 	return sections, states, e
 }
 
@@ -476,12 +483,10 @@ func (s *Scope) annotate(out map[string]any, sections map[string][]Row, states [
 
 // Session returns one session with its own latest checkpoint: the way an agent
 // continues its own work, as opposed to the shared project briefing.
-func sessionView(ctx context.Context, b Backend, s *Scope, a Input) (any, error) {
+func sessionView(ctx context.Context, b Reader, s *Scope, a Input) (any, error) {
 	if a.SessionID == "" {
 		return nil, errors.New("session_id required")
 	}
-	// The session's row is read before its owner, so an agent that attaches in
-	// between is still seen.
 	row, checkpoint, e := b.Session(ctx, a.ProjectID, a.SessionID)
 	if e != nil {
 		return nil, e

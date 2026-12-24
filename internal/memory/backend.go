@@ -43,6 +43,22 @@ type ExploreQuery struct {
 	Limit, Offset int
 }
 
+// Reader holds the reads whose answer depends on which agents are running.
+type Reader interface {
+	// SessionStates describes the runtime owners of a project's unfinished,
+	// bound sessions, most recently seen first: all that are running, and
+	// others up to 50 in total.
+	SessionStates(ctx context.Context, project string) ([]SessionState, error)
+	// Session returns one session and its latest checkpoint, or nil rows.
+	Session(ctx context.Context, project, session string) (row, checkpoint Row, err error)
+	// Context returns the sections named in ContextSections. Checkpoints and
+	// notes written in the hide sessions are left out.
+	Context(ctx context.Context, project string, hide []string) (map[string][]Row, error)
+	// Activity leaves out the working notes of the sessions in hide.
+	Activity(ctx context.Context, project, task string, hide []string, limit, offset int) ([]Row, error)
+	Search(ctx context.Context, project string, q SearchQuery) ([]Row, error)
+}
+
 // Backend persists the shared domain. Implementations must keep every query
 // bounded and project-scoped; authorization happens before any call.
 type Backend interface {
@@ -55,18 +71,11 @@ type Backend interface {
 	// (already canonical); it returns nil when none matches.
 	ResolveProject(ctx context.Context, identity string) (Row, error)
 	Tasks(ctx context.Context, project, task, state string, limit, offset int) ([]Row, error)
-	// Activity leaves out the working notes of the sessions in hide.
-	Activity(ctx context.Context, project, task string, hide []string, limit, offset int) ([]Row, error)
 	LatestHandoff(ctx context.Context, project string) ([]Row, error)
-	Search(ctx context.Context, project string, q SearchQuery) ([]Row, error)
-	// Context returns the sections named in ContextSections. Checkpoints and
-	// notes written in the hide sessions are left out.
-	Context(ctx context.Context, project string, hide []string) (map[string][]Row, error)
-	// Session returns one session and its latest checkpoint, or nil rows.
-	Session(ctx context.Context, project, session string) (row, checkpoint Row, err error)
-	// SessionStates describes the runtime owners of a project's unfinished,
-	// bound sessions, most recently seen first (at most 50).
-	SessionStates(ctx context.Context, project string) ([]SessionState, error)
+	// Snapshot runs f on the memory as it is at one moment. Who is running and
+	// what they wrote must be read together: a session that starts between two
+	// separate reads would not be recognized as someone else's.
+	Snapshot(ctx context.Context, f func(Reader) error) error
 	Overview(ctx context.Context, all bool, ids []string) ([]Row, error)
 	Explore(ctx context.Context, project string, q ExploreQuery) ([]Row, error)
 	Begin(ctx context.Context) (Tx, error)
