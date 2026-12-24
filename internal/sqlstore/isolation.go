@@ -22,15 +22,15 @@ func truthy(v any) bool { f, _ := v.(float64); return f != 0 }
 func text(v any) string { t, _ := v.(string); return t }
 
 func binding(r memory.Row) memory.Binding {
-	return memory.Binding{Instance: text(r["instance_id"]), NativeKey: text(r["native_key"]), Checkout: text(r["checkout"]), Live: truthy(r["live"]), NativeSeen: truthy(r["native_seen"])}
+	return memory.Binding{Instance: text(r["instance_id"]), NativeKey: text(r["native_key"]), Process: text(r["client_process"]), Checkout: text(r["checkout"]), Live: truthy(r["live"])}
 }
 
-// bindingColumns takes the cutoff time three times.
-const bindingColumns = "b.instance_id,b.native_key,b.checkout," + ownerLive + " AS live,(b.native_key<>'' AND b.released_at IS NULL AND b.last_seen_at>=?) AS native_seen"
+// bindingColumns takes the cutoff time twice.
+const bindingColumns = "b.instance_id,b.native_key,b.client_process,b.checkout," + ownerLive + " AS live"
 
 func (s *Store) sessionBinding(ctx context.Context, q queryer, now time.Time, project, session string) (memory.Binding, bool, error) {
 	c := s.cutoff(now)
-	r, e := s.rows(ctx, q, "SELECT "+bindingColumns+" FROM session_bindings b LEFT JOIN agent_instances i ON i.id=b.instance_id WHERE b.project_id=? AND b.session_id=?", c, c, c, project, session)
+	r, e := s.rows(ctx, q, "SELECT "+bindingColumns+" FROM session_bindings b LEFT JOIN agent_instances i ON i.id=b.instance_id WHERE b.project_id=? AND b.session_id=?", c, c, project, session)
 	if e != nil || len(r) == 0 {
 		return memory.Binding{}, false, e
 	}
@@ -66,17 +66,22 @@ func (t tx) TouchInstance(ctx context.Context, i memory.InstanceInput) error {
 	return e
 }
 
-func (t tx) BindSession(ctx context.Context, project, session string, i memory.InstanceInput, clearNative bool) error {
+func (t tx) BindSession(ctx context.Context, project, session string, i memory.InstanceInput, takeover bool) error {
 	now := t.ts()
 	// A hook reports on its session without displacing the attached server.
-	_, e := t.exec(ctx, "INSERT INTO session_bindings(session_id,project_id,instance_id,native_key,checkout,bound_at,last_seen_at) VALUES(?,?,?,?,?,?,?)"+
+	_, e := t.exec(ctx, "INSERT INTO session_bindings(session_id,project_id,instance_id,native_key,client_process,checkout,bound_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)"+
 		" ON CONFLICT(session_id) DO UPDATE SET last_seen_at=excluded.last_seen_at,released_at=NULL,"+
 		"bound_at=CASE WHEN excluded.instance_id IS NULL OR excluded.instance_id IS session_bindings.instance_id THEN session_bindings.bound_at ELSE excluded.bound_at END,"+
 		"instance_id=COALESCE(excluded.instance_id,session_bindings.instance_id),"+
-		"native_key=CASE WHEN ? THEN '' ELSE session_bindings.native_key END,"+
+		"native_key=CASE WHEN ? THEN excluded.native_key ELSE session_bindings.native_key END,"+
+		"client_process=CASE WHEN ? OR session_bindings.client_process='' THEN excluded.client_process ELSE session_bindings.client_process END,"+
 		"checkout=CASE WHEN ? OR session_bindings.checkout='' THEN excluded.checkout ELSE session_bindings.checkout END",
-		session, project, nullable(i.ID), i.NativeKey, i.Checkout, now, now, clearNative, clearNative)
+		session, project, nullable(i.ID), i.NativeKey, i.Process, i.Checkout, now, now, takeover, takeover, takeover)
 	return e
+}
+
+func (t tx) NativeElsewhere(ctx context.Context, project, principal, native string) (bool, error) {
+	return t.exists(ctx, "SELECT 1 FROM session_bindings b JOIN sessions s ON s.id=b.session_id WHERE b.native_key=? AND b.project_id<>? AND s.principal_id=? AND s.finished_at IS NULL", native, project, principal)
 }
 
 func (t tx) ClaimHolder(ctx context.Context, project, task string) (memory.ClaimHolder, bool, error) {
@@ -97,13 +102,14 @@ func (t tx) SetClaimHolder(ctx context.Context, project, task, instance, session
 	return e
 }
 
-// SessionStates lists the runtime owners of unfinished sessions.
+// SessionStates lists the runtime owners of unfinished sessions: every running
+// one, because callers rely on it to keep agents apart, and the latest others.
 func (s *Store) SessionStates(ctx context.Context, project string) ([]memory.SessionState, error) {
 	now := time.Now()
 	c := s.cutoff(now)
-	r, e := s.rows(ctx, s.DB, "SELECT s.id,s.agent_id,s.branch,MAX(b.last_seen_at,COALESCE(i.last_seen_at,'')) AS seen_at,"+bindingColumns+
+	r, e := s.rows(ctx, s.DB, "SELECT * FROM (SELECT o.*,ROW_NUMBER() OVER (ORDER BY live DESC,seen_at DESC,id) AS n FROM (SELECT s.id,s.agent_id,s.branch,MAX(b.last_seen_at,COALESCE(i.last_seen_at,'')) AS seen_at,"+bindingColumns+
 		" FROM session_bindings b JOIN sessions s ON s.id=b.session_id LEFT JOIN agent_instances i ON i.id=b.instance_id"+
-		" WHERE b.project_id=? AND s.finished_at IS NULL ORDER BY live DESC,seen_at DESC,s.id LIMIT 50", c, c, c, project)
+		" WHERE b.project_id=? AND s.finished_at IS NULL) o) WHERE live OR n<=50 ORDER BY n", c, c, project)
 	if e != nil || len(r) == 0 {
 		return nil, e
 	}
@@ -140,18 +146,23 @@ func (s *Store) Session(ctx context.Context, project, session string) (memory.Ro
 
 // OwnSession returns the session if it is unfinished and the client session
 // native opened it, or nil. With restarted, the client says its previous run
-// is over, so the server process that run used no longer owns the session.
-func (s *Store) OwnSession(ctx context.Context, project, session, principal, native string, restarted bool) (memory.Row, error) {
+// is over, so the server that run used no longer owns the session and process
+// is the client program now. A conversation resumed in a second window belongs
+// to that window: the first one's hooks get nil.
+func (s *Store) OwnSession(ctx context.Context, project, session, principal, native, process string, restarted bool) (memory.Row, error) {
 	b, found, e := s.sessionBinding(ctx, s.DB, time.Now(), project, session)
 	if e != nil || !found || native == "" || b.NativeKey != native {
 		return nil, e
+	}
+	if !restarted && b.Live && b.Process != "" && process != "" && b.Process != process {
+		return nil, nil
 	}
 	r, e := s.rows(ctx, s.DB, "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=? AND principal_id=? AND finished_at IS NULL", project, session, principal)
 	if e != nil || len(r) == 0 {
 		return nil, e
 	}
 	if restarted || !b.Live {
-		if _, e = s.DB.ExecContext(ctx, "UPDATE session_bindings SET instance_id=NULL,released_at=NULL,last_seen_at=? WHERE session_id=? AND native_key=?", s.now(), session, native); e != nil {
+		if _, e = s.DB.ExecContext(ctx, "UPDATE session_bindings SET instance_id=NULL,released_at=NULL,client_process=?,last_seen_at=? WHERE session_id=? AND native_key=?", process, s.now(), session, native); e != nil {
 			return r[0], s.D.Wrap(e)
 		}
 	}

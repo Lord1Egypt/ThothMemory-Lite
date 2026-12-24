@@ -184,7 +184,16 @@ var startsInCheckout = map[string]bool{"claude": true, "codex": true, "opencode"
 // scope works out, once and before any tool call, which checkout the client
 // started this server in. Nothing the model says can change it.
 func (h Home) scope(ctx context.Context, p memory.Principal, bind Binding) (*memory.Scope, error) {
-	s := &memory.Scope{InstanceID: memory.NewID()}
+	s := &memory.Scope{InstanceID: memory.NewID(), Shared: p.ID == "opencode"}
+	if p.ID == "claude" {
+		// Claude Code runs one session at a time and one server per process, and
+		// names the session in the server's environment. The process recognizes
+		// the session that follows a /clear, which the environment cannot.
+		if id := os.Getenv("CLAUDE_CODE_SESSION_ID"); id != "" {
+			s.NativeKey = memory.NativeKey("claude", id)
+		}
+		s.Process = capture.ClientProcess(ctx, os.Getppid())
+	}
 	dir := bind.Dir
 	switch bind.Mode {
 	case "", "auto", "cwd", "none":
@@ -271,8 +280,12 @@ func Stdio(ctx context.Context, h Home, tokenFile string, bind Binding) error {
 			case <-beat.Done():
 				return
 			case <-t.C:
-				if scope.Active() {
-					_ = s.SeenInstance(beat, scope.InstanceID)
+				live, gone := scope.Running(time.Now())
+				for _, id := range live {
+					_ = s.SeenInstance(beat, id)
+				}
+				for _, id := range gone {
+					_ = s.EndInstance(beat, id)
 				}
 			}
 		}
@@ -282,10 +295,12 @@ func Stdio(ctx context.Context, h Home, tokenFile string, bind Binding) error {
 	<-beating
 	done, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if scope.Active() {
+	live, gone := scope.Running(time.Now())
+	for _, id := range append(live, gone...) {
 		// Its sessions and claims are free for the next agent at once.
-		if err := s.EndInstance(done, scope.InstanceID); err != nil {
+		if err := s.EndInstance(done, id); err != nil {
 			fmt.Fprintln(os.Stderr, "thoth-lite: could not record the end of this agent:", memory.SafeError(err))
+			break
 		}
 	}
 	if n := lastOp.Load(); n != 0 && client != "" {
@@ -526,11 +541,11 @@ type inproc struct {
 
 // As implements capture.Caller. Without a key (a write queued by 0.1.0-dev)
 // there is no client session to act as.
-func (i *inproc) As(key, checkout string) capture.Caller {
+func (i *inproc) As(key, process, checkout string) capture.Caller {
 	o := *i
 	o.scope = nil
 	if key != "" {
-		o.scope = &memory.Scope{NativeKey: key, Checkout: checkout}
+		o.scope = &memory.Scope{NativeKey: key, Process: process, Checkout: checkout}
 	}
 	return &o
 }
@@ -542,11 +557,18 @@ func (i *inproc) key() string {
 	return i.scope.NativeKey
 }
 
+func (i *inproc) process() string {
+	if i.scope == nil {
+		return ""
+	}
+	return i.scope.Process
+}
+
 func (i *inproc) OwnSession(ctx context.Context, project, session string, restarted bool) (map[string]any, error) {
 	if !i.p.Allows(project) {
 		return nil, memory.ErrForbidden
 	}
-	r, e := i.b.OwnSession(ctx, project, session, i.p.ID, i.key(), restarted)
+	r, e := i.b.OwnSession(ctx, project, session, i.p.ID, i.key(), i.process(), restarted)
 	if e != nil {
 		e = errors.New(memory.SafeError(e))
 	}

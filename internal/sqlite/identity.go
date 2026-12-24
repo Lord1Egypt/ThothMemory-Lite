@@ -120,10 +120,10 @@ func (s *Store) Integrations(ctx context.Context) ([]memory.Row, error) {
 }
 
 // OwnSession is sqlstore's, repeated while another process holds the write lock.
-func (s *Store) OwnSession(ctx context.Context, project, session, principal, native string, restarted bool) (memory.Row, error) {
+func (s *Store) OwnSession(ctx context.Context, project, session, principal, native, process string, restarted bool) (memory.Row, error) {
 	var r memory.Row
 	e := retry(ctx, func() (err error) {
-		r, err = s.Store.OwnSession(ctx, project, session, principal, native, restarted)
+		r, err = s.Store.OwnSession(ctx, project, session, principal, native, process, restarted)
 		return
 	})
 	return r, e

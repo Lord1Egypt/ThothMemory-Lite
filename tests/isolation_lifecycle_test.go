@@ -143,13 +143,13 @@ func TestWorktreesShareTheProjectNotTheSession(t *testing.T) {
 	dir, head := w.checkout("alpha")
 	tree := filepath.Join(t.TempDir(), "feature")
 	w.git(dir, "worktree", "add", "-q", "-b", "feature", tree)
-	first := sessionID(t, w.mustHook("claude", "start", dir, map[string]any{"session_id": "main-tree", "cwd": dir, "source": "startup"}, "CLAUDE_PROJECT_DIR="+dir))
-	second := sessionID(t, w.mustHook("claude", "start", tree, map[string]any{"session_id": "feature-tree", "cwd": tree, "source": "startup"}, "CLAUDE_PROJECT_DIR="+tree))
+	inMain, inTree := w.window("claude", dir, "main-tree"), w.window("claude", tree, "feature-tree")
+	first, second := inMain.begin("main-tree", "startup"), inTree.begin("feature-tree", "startup")
 	if first == second || w.sql("SELECT COUNT(*) FROM projects") != 1 {
 		t.Fatal("worktrees must share one project and keep separate sessions")
 	}
 	p := w.project("alpha")
-	a, b := w.server("claude", dir), w.server("claude", tree)
+	a, b := inMain.cs, inTree.cs
 	invoke(t, b, "checkpoint_session", checkpointArgs(p, first, head, "wrong-tree", 1), true)
 	invoke(t, a, "checkpoint_session", checkpointArgs(p, first, head, "right-tree", 1), false)
 	invoke(t, b, "checkpoint_session", checkpointArgs(p, second, head, "feature-tree", 1), false)
@@ -161,7 +161,7 @@ func TestWorktreesShareTheProjectNotTheSession(t *testing.T) {
 	// An agent that enters a worktree of its own repository reports that
 	// worktree's commit, still in its own session.
 	moved := commit(t, tree, "feature.txt", "x")
-	w.mustHook("claude", "checkpoint", tree, map[string]any{"session_id": "main-tree", "cwd": tree}, "CLAUDE_PROJECT_DIR="+dir)
+	inMain.mustHook("checkpoint", "main-tree", map[string]any{"cwd": tree})
 	if w.sql("SELECT COUNT(*) FROM records WHERE session_id=? AND git_revision=?", first, moved) != 1 {
 		t.Fatal("checkpoint in a worktree not recorded at its commit")
 	}
@@ -181,16 +181,15 @@ func TestSessionsSharingOneServer(t *testing.T) {
 	}
 	p := w.project("alpha")
 	c := w.server("opencode", dir)
-	invoke(t, c, "checkpoint_session", checkpointArgs(p, one, head, "oc-checkpoint-1", 1), false)
-	invoke(t, c, "checkpoint_session", checkpointArgs(p, two, head, "oc-checkpoint-2", 1), false)
+	a, b := openCode(t, c, "oc-1"), openCode(t, c, "oc-2")
+	a.ok("checkpoint_session", checkpointArgs(p, one, head, "oc-checkpoint-1", 1))
+	b.ok("checkpoint_session", checkpointArgs(p, two, head, "oc-checkpoint-2", 1))
 	task := id(invoke(t, c, "create_task", map[string]any{"project_id": p, "operation_id": "oc-task-1", "title": "One holder"}, false))
-	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-claim-1", "expected_revision": 1}, false)
-	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-2", "expected_revision": 2}, true)
-	if msg := tryTool(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "oc-claim-3", "expected_revision": 2}); !strings.Contains(msg, "session_id") {
-		t.Fatal("an ambiguous claim was not refused:", msg)
-	}
-	invoke(t, c, "release_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-release", "expected_revision": 2}, false)
-	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-4", "expected_revision": 3}, false)
+	a.ok("claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-claim-1", "expected_revision": 1})
+	b.refused("a held task", "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-2", "expected_revision": 2})
+	b.refused("a held task", "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "oc-claim-3", "expected_revision": 2})
+	a.ok("release_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-release", "expected_revision": 2})
+	b.ok("claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-4", "expected_revision": 3})
 }
 
 func (w world) opencode(dir, event, native string) string {
@@ -266,12 +265,12 @@ func TestUpgradeFromSchema3KeepsHistoryAndOldSessions(t *testing.T) {
 	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "claim-old", "expected_revision": 1}, false)
 	c.Close()
 	// Take the file back to what 0.1.0-dev left behind.
-	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version='004_session_isolation.sql'"} {
+	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
 		w.exec(q)
 	}
 	db := filepath.Join(w.home, "memory.db")
 	before := dbDigests(t, db, append([]string{"project_aliases", "client_integrations"}, ultraliteTables...))
-	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "004_session_isolation.sql") {
+	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "005_native_sessions.sql") {
 		t.Fatal(out)
 	}
 	for table, want := range before {

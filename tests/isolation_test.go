@@ -68,16 +68,21 @@ func (w world) server(client, dir string, extra ...string) *mcp.ClientSession {
 
 func (w world) serverProcess(client, dir string, extra ...string) (*mcp.ClientSession, *exec.Cmd) {
 	w.t.Helper()
+	return w.serverEnv(client, dir, nil, extra...)
+}
+
+// serverEnv starts a server with env added to an environment that names no
+// client session, also when the tests themselves run inside a client.
+func (w world) serverEnv(client, dir string, env []string, extra ...string) (*mcp.ClientSession, *exec.Cmd) {
+	w.t.Helper()
 	cmd := exec.Command(liteBinary(w.t), append([]string{"--data", w.home, "mcp-stdio", "--token-file", filepath.Join(w.home, ".secrets", client+"_token")}, extra...)...)
 	cmd.Dir = dir
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cs, e := mcp.NewClient(&mcp.Implementation{Name: client, Version: "test"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
-	if e != nil {
-		w.t.Fatal(client, e)
-	}
-	w.t.Cleanup(func() { cs.Close() })
-	return cs, cmd
+	cmd.Env = append(append(os.Environ(), "CLAUDE_CODE_SESSION_ID=", "CLAUDE_PROJECT_DIR="), env...)
+	return w.connect(client, cmd), cmd
+}
+
+func testContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 20*time.Second)
 }
 
 // hook runs one lifecycle event as its own process, with the working directory

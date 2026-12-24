@@ -131,6 +131,9 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 	if !p.Allows(a.ProjectID) {
 		return nil, ErrForbidden
 	}
+	if e := scope.identified(tool, a); e != nil {
+		return nil, e
+	}
 	if e := scope.authorize(ctx, b, tool, a); e != nil {
 		return nil, e
 	}
@@ -150,7 +153,11 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 	case "list_tasks", "get_task":
 		return b.Tasks(ctx, a.ProjectID, a.TaskID, a.State, a.Limit, a.Offset)
 	case "get_recent_activity":
-		return b.Activity(ctx, a.ProjectID, a.TaskID, a.Limit, a.Offset)
+		hide, e := othersRunning(ctx, b, scope, a.ProjectID)
+		if e != nil {
+			return nil, e
+		}
+		return b.Activity(ctx, a.ProjectID, a.TaskID, hide, a.Limit, a.Offset)
 	case "get_latest_handoff":
 		return b.LatestHandoff(ctx, a.ProjectID)
 	case "search":
@@ -163,6 +170,10 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 				v, _ := time.Parse(time.RFC3339, f.s)
 				*f.t = &v
 			}
+		}
+		var e error
+		if q.Hide, e = othersRunning(ctx, b, scope, a.ProjectID); e != nil {
+			return nil, e
 		}
 		return b.Search(ctx, a.ProjectID, q)
 	case "get_project_context", "get_project_summary":
@@ -330,13 +341,13 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 	if e = tx.LockOperation(ctx, a.ProjectID, p.ID, a.OperationID); e != nil {
 		return nil, e
 	}
-	clearNative := false
+	takeover := false
 	if scope != nil && a.SessionID != "" {
 		binding, bound, e := tx.SessionBinding(ctx, a.ProjectID, a.SessionID)
 		if e != nil {
 			return nil, e
 		}
-		if clearNative, e = scope.own(binding, bound); e != nil {
+		if takeover, e = scope.own(binding, bound); e != nil {
 			return nil, e
 		}
 	}
@@ -353,6 +364,12 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 			// "start-1". Replaying the answer would hand the second agent the
 			// first one's session, so only the agent that opened it gets it back.
 			if e = replayedStart(ctx, tx, scope, a.ProjectID, cached); e != nil {
+				return nil, e
+			}
+		}
+		if scope != nil && scope.InstanceID != "" && tool == "claim_task" {
+			// The stored answer says "claimed": only the holder may hear it.
+			if e = replayedClaim(ctx, tx, scope, a); e != nil {
 				return nil, e
 			}
 		}
@@ -400,7 +417,7 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 			return nil, e
 		}
 		if a.SessionID != "" {
-			if e = tx.BindSession(ctx, a.ProjectID, a.SessionID, scope.instance(p.ID), clearNative); e != nil {
+			if e = tx.BindSession(ctx, a.ProjectID, a.SessionID, scope.instance(p.ID), takeover); e != nil {
 				return nil, e
 			}
 		}
@@ -432,6 +449,17 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 	case "start_session":
 		if a.Agent == "" || !Revision(a.GitRevision) {
 			return nil, errors.New("agent and full git_revision required")
+		}
+		if scope.Verified() && scope.NativeKey != "" {
+			// A client may share one server between directories; its hooks know
+			// better which project this client session belongs to.
+			elsewhere, e := tx.NativeElsewhere(ctx, a.ProjectID, p.ID, scope.NativeKey)
+			if e != nil {
+				return nil, e
+			}
+			if elsewhere {
+				return nil, scopeError("your client session belongs to another project than the checkout this memory server was started in, so no session was opened. The client shares one server between directories: remove \"cwd\" from its thoth-lite entry and restart it")
+			}
 		}
 		if e = tx.EnsureAgent(ctx, a.Agent); e == nil {
 			result, e = tx.InsertSession(ctx, a.ProjectID, a.Agent, p.ID, a.Branch, a.GitRevision)
@@ -591,7 +619,7 @@ func (s *Scope) instance(principal string) InstanceInput {
 	s.mu.Lock()
 	project = s.project
 	s.mu.Unlock()
-	return InstanceInput{ID: s.InstanceID, NativeKey: s.NativeKey, Principal: principal, Client: s.client(), Project: project, Checkout: s.Checkout}
+	return InstanceInput{ID: s.InstanceID, NativeKey: s.NativeKey, Process: s.Process, Principal: principal, Client: s.client(), Project: project, Checkout: s.Checkout}
 }
 
 func replayedStart(ctx context.Context, tx Tx, scope *Scope, project string, cached []byte) error {
@@ -609,6 +637,17 @@ func replayedStart(ctx context.Context, tx Tx, scope *Scope, project string, cac
 		return scopeError("this operation_id already opened a session for a different agent, so it was not returned to you. Call memory_start_session again with a new, unique operation_id")
 	}
 	return nil
+}
+
+func replayedClaim(ctx context.Context, tx Tx, scope *Scope, a Input) error {
+	h, held, e := tx.ClaimHolder(ctx, a.ProjectID, a.TaskID)
+	if e != nil {
+		return e
+	}
+	if held && h.Instance == scope.InstanceID {
+		return scope.checkClaim(h, a)
+	}
+	return scopeError("this operation_id was used for a claim that is not yours, or no longer yours, so you do not hold the task. Read the task with memory_get_task; if nobody holds it, claim it again with a new, unique operation_id")
 }
 
 // recordHolder keeps the running holder of a task in step with claimed_by.

@@ -31,6 +31,7 @@ func populate(t *testing.T, home string) string {
 	invoke(t, codex, "record_issue", map[string]any{"project_id": p, "operation_id": "drill-op-i1", "title": "Copying a live WAL file is unsafe", "body": "Use VACUUM INTO snapshots, never cp memory.db"}, false)
 	invoke(t, codex, "record_test_result", map[string]any{"project_id": p, "operation_id": "drill-op-e1", "task_id": t1, "locator": "go test ./...", "git_revision": head, "outcome": "pass", "body": "ok"}, false)
 	invoke(t, codex, "finish_session", map[string]any{"project_id": p, "operation_id": "drill-op-f1", "session_id": s, "expected_revision": 1, "git_revision": head, "body": "Handoff: drill prepared; next: restore on a clean machine."}, false)
+	invoke(t, codex, "start_session", map[string]any{"project_id": local, "operation_id": "drill-op-s2", "agent": "codex", "git_revision": head}, false)
 	invoke(t, codex, "record_note", map[string]any{"project_id": local, "operation_id": "drill-op-n1", "title": "Local note", "body": "café 日本語 emoji 🧪"}, false)
 	claude, cmd2 := stdioAgent(t, home, "claude")
 	defer func() { claude.Close(); gone(t, cmd2) }()

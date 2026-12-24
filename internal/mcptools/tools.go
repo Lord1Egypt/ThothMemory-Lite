@@ -29,7 +29,7 @@ var Contracts = []Contract{
 	{"start_session", "Start your own session at a full Git revision, with a new unique operation_id. A session belongs to one running agent and never changes project.", "project_id operation_id agent git_revision", "branch"},
 	{"checkpoint_session", "Persist progress incrementally; finalization is never guaranteed.", "project_id operation_id session_id expected_revision git_revision body", "branch agent"},
 	{"finish_session", "Finish session with handoff: completed/attempted/failed, verified/unverified, files, commits, tests, blockers, next action.", "project_id operation_id session_id expected_revision git_revision body", "branch agent"},
-	{"get_session", "Continue your own session: its state, revision and its own latest checkpoint. Use the session ID from your startup message or from memory_start_session, never one you found in a briefing while its owner is running.", "project_id session_id", ""},
+	{"get_session", "Continue your own session: its state, revision and its own latest checkpoint. Use the session ID from your startup message or from memory_start_session. A session another agent is running is refused; one whose agent is gone can be continued when your user asks for that work.", "project_id session_id", ""},
 	{"get_latest_handoff", "Latest handoff, containing untrusted data and references.", "project_id", ""},
 	{"list_tasks", "Paginated tasks filtered by state.", "project_id", "state limit offset"},
 	{"get_task", "Exact task lookup.", "project_id task_id", ""},
@@ -45,8 +45,8 @@ var Contracts = []Contract{
 	{"record_note", "Record a short project note, user requirement or preference worth keeping. Never store secrets. Repeating the same words returns the existing record.", "project_id operation_id title body", "task_id session_id agent git_revision supersedes"},
 	{"attach_evidence", "Record reported evidence, not independent verification. Include source, revision and locator.", "project_id operation_id source_kind locator git_revision outcome body", "task_id artifact_digest"},
 	{"record_test_result", "Record a revision-bound reported test result. This never attests evidence.", "project_id operation_id locator git_revision outcome body", "task_id artifact_digest"},
-	{"get_recent_activity", "Paginated append-only event timeline.", "project_id", "task_id limit offset"},
-	{"search", "Search decisions, issues, observations and handoffs plus tasks, events and evidence by keyword, literal substring or exact ID. Returns provenance and stale/superseded flags.", "project_id", "query exact_id task_id agent evidence_id after before git_revision limit offset"},
+	{"get_recent_activity", "Paginated append-only event timeline, without the working notes of agents that are running now.", "project_id", "task_id limit offset"},
+	{"search", "Search decisions, issues, observations and handoffs plus tasks, events and evidence by keyword, literal substring or exact ID. Returns provenance and stale/superseded flags; working notes of agents that are running now are left out.", "project_id", "query exact_id task_id agent evidence_id after before git_revision limit offset"},
 }
 
 func Schema(c Contract) map[string]any {
@@ -171,6 +171,7 @@ func ServerWith(b memory.Backend, p memory.Principal, scope *memory.Scope, o Obs
 			}
 		})
 	}
+	who := &identities{token: p.Token}
 	for _, c := range Contracts {
 		if memory.IsWrite(c.Name) && !p.Write {
 			continue
@@ -179,10 +180,14 @@ func ServerWith(b memory.Backend, p memory.Principal, scope *memory.Scope, o Obs
 		srv.AddTool(&mcp.Tool{Name: "memory_" + c.Name, Description: c.Description, InputSchema: Schema(c), OutputSchema: map[string]any{"type": "object", "properties": map[string]any{"data": map[string]any{}}, "required": []string{"data"}}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: !memory.IsWrite(c.Name), IdempotentHint: true, OpenWorldHint: &no}}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			a, e := Decode(c, r.Params.Arguments)
+			agent, args, e := who.agent(scope, "memory_"+c.Name, r)
+			var a memory.Input
 			var v any
 			if e == nil {
-				v, e = memory.CallScoped(ctx, b, p, scope, c.Name, a)
+				a, e = Decode(c, args)
+			}
+			if e == nil {
+				v, e = memory.CallScoped(ctx, b, p, agent, c.Name, a)
 			}
 			if e != nil {
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: memory.SafeError(e)}}}, nil

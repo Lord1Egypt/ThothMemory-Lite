@@ -59,12 +59,25 @@ func (s *Store) Tasks(ctx context.Context, project, task, state string, limit, o
 	return s.rows(ctx, s.DB, "SELECT "+memory.TaskColumns+" FROM tasks WHERE project_id=? AND (?='' OR id=?) AND (?='' OR state=?) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?", project, task, task, state, state, limit, offset)
 }
 
-func (s *Store) Activity(ctx context.Context, project, task string, limit, offset int) ([]memory.Row, error) {
-	return s.events(ctx, project, task, "", limit, offset)
+func (s *Store) Activity(ctx context.Context, project, task string, hide []string, limit, offset int) ([]memory.Row, error) {
+	return s.events(ctx, project, task, "", hide, limit, offset)
 }
 
-func (s *Store) events(ctx context.Context, project, task, kind string, limit, offset int) ([]memory.Row, error) {
-	return s.rows(ctx, s.DB, "SELECT "+memory.EventColumns+" FROM events WHERE project_id=? AND (?='' OR task_id=?) AND (?='' OR kind=?) ORDER BY created_at DESC,id LIMIT ? OFFSET ?", project, task, task, kind, kind, limit, offset)
+func (s *Store) events(ctx context.Context, project, task, kind string, hide []string, limit, offset int) ([]memory.Row, error) {
+	hidden, args := withoutNotesOf(hide, "", "kind")
+	args = append(append([]any{project, task, task, kind, kind}, args...), limit, offset)
+	return s.rows(ctx, s.DB, "SELECT "+memory.EventColumns+" FROM events WHERE project_id=? AND (?='' OR task_id=?) AND (?='' OR kind=?)"+hidden+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?", args...)
+}
+
+// withoutNotesOf leaves out what the sessions in hide wrote for themselves:
+// checkpoints, observations, notes and progress events. Decisions, issues,
+// ideas, tasks and evidence are shared as soon as they are recorded. kind is
+// the expression that holds a record's kind or an event's tool name.
+func withoutNotesOf(hide []string, prefix, kind string) (string, []any) {
+	if len(hide) == 0 {
+		return "", nil
+	}
+	return " AND NOT(" + prefix + "session_id IS NOT NULL AND " + kind + " IN ('observation','note','checkpoint_session','record_observation','record_note','append_event') AND " + prefix + "session_id IN (" + in(len(hide)) + "))", anyArgs(hide)
 }
 
 func (s *Store) LatestHandoff(ctx context.Context, project string) ([]memory.Row, error) {
@@ -111,6 +124,11 @@ func (s *Store) Search(ctx context.Context, project string, q memory.SearchQuery
 	if q.Before != nil {
 		where = append(where, "u.created_at<=?")
 		args = append(args, s.D.Time(*q.Before))
+	}
+	// An event's title in the union is its tool name.
+	if hidden, a := withoutNotesOf(q.Hide, "u.", "CASE u.kind WHEN 'event' THEN u.title ELSE u.kind END"); hidden != "" {
+		where = append(where, strings.TrimPrefix(hidden, " AND "))
+		args = append(args, a...)
 	}
 	args = append(args, q.Limit, q.Offset)
 	out, e := s.rows(ctx, s.DB, "SELECT "+prefixed("u", memory.RecordColumns)+",EXISTS(SELECT 1 FROM records n WHERE n.supersedes=u.id) AS superseded,CASE WHEN ?='' THEN NULL ELSE u.git_revision<>? END AS stale,"+rank+" AS `rank` FROM ("+union+") u WHERE "+strings.Join(where, " AND ")+" ORDER BY `rank` DESC,u.created_at DESC,u.id LIMIT ? OFFSET ?", args...)
@@ -264,7 +282,7 @@ func (s *Store) Explore(ctx context.Context, project string, q memory.ExploreQue
 		}
 		return out, e
 	case "events":
-		return s.events(ctx, project, q.TaskID, q.Kind, q.Limit, q.Offset)
+		return s.events(ctx, project, q.TaskID, q.Kind, nil, q.Limit, q.Offset)
 	case "imports":
 		return s.rows(ctx, s.DB, "SELECT "+memory.ImportColumns+" FROM imports WHERE project_id=? ORDER BY imported_at DESC,id LIMIT ? OFFSET ?", project, q.Limit, q.Offset)
 	case "task":

@@ -2,6 +2,8 @@ package memory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"sync"
@@ -13,17 +15,32 @@ import (
 // the window only matters after a crash or power loss.
 const LiveWindow = 15 * time.Minute
 
+// IdleWindow is how long a client session on a shared server is kept as running
+// without a call. The server cannot see a session close; only its process end.
+const IdleWindow = time.Hour
+
 // Scope is what a trusted integration boundary (the stdio server or a
-// lifecycle hook) knows about the agent it serves. It never comes from tool
-// arguments: a model can ask for any project, but it cannot change its scope.
+// lifecycle hook) knows about the agent it serves. It never comes from what a
+// model puts in tool arguments: a model can ask for any project, but it cannot
+// change its scope.
+//
+// One Scope is one agent. A server process that serves several sessions of its
+// client has one Scope per session (see Session).
 //
 // A nil *Scope is an in-process caller that is trusted to name its own project
 // and session: the owner's CLI and embedders of pkg/memorycore.
 type Scope struct {
-	// InstanceID is this MCP server process. Lifecycle hooks have none.
+	// InstanceID is this running agent. Lifecycle hooks have none.
 	InstanceID string
-	// NativeKey identifies the client's own session, as its hooks report it.
+	// NativeKey identifies the client's own session, as the client program (not
+	// the model) reports it.
 	NativeKey string
+	// Process identifies the client program. On a server it is set only when
+	// that program runs one session at a time.
+	Process string
+	// Shared means several sessions of the client may be behind this scope, so
+	// it identifies no agent.
+	Shared bool
 	// Client is the client's self-reported name: telemetry, not identity.
 	Client string
 	// Checkout is the root of the working tree the agent was started in.
@@ -33,7 +50,11 @@ type Scope struct {
 	// client did not start the server inside a checkout Lite can identify.
 	Identities []string
 
+	parent *Scope // the server's own scope, for a session's scope
+
 	mu       sync.Mutex
+	children map[string]*Scope // by NativeKey
+	used     time.Time         // last call of a session's scope
 	project  string
 	sessions map[string]string // open sessions this process attached: ID -> project
 	wrote    bool
@@ -42,14 +63,63 @@ type Scope struct {
 // Verified reports whether the scope is bound to one checkout's project.
 func (s *Scope) Verified() bool { return s != nil && len(s.Identities) > 0 }
 
-// Active reports whether this process has registered itself in the memory.
-func (s *Scope) Active() bool {
-	if s == nil {
-		return false
-	}
+// Session returns the scope of one client session served by this process. key
+// is its NativeKey, from a source the model does not control, or "" when the
+// client serves several sessions and did not say which one is calling.
+func (s *Scope) Session(key string, now time.Time) *Scope {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.wrote
+	c := s.children[key]
+	if c == nil {
+		c = &Scope{InstanceID: NewID(), NativeKey: key, Shared: key == "", Checkout: s.Checkout, Identities: s.Identities, parent: s}
+		if s.children == nil {
+			s.children = map[string]*Scope{}
+		}
+		s.children[key] = c
+	}
+	c.mu.Lock()
+	c.used = now
+	c.mu.Unlock()
+	return c
+}
+
+// Running returns the instances of this process that are registered in the
+// memory, and forgets the sessions that have been idle for IdleWindow,
+// returning their instances as gone. A forgotten session that calls again is a
+// new instance with the same NativeKey, so it still owns its work.
+func (s *Scope) Running(now time.Time) (live, gone []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.wrote {
+		live = append(live, s.InstanceID)
+	}
+	for key, c := range s.children {
+		c.mu.Lock()
+		idle, wrote := now.Sub(c.used) > IdleWindow, c.wrote
+		c.mu.Unlock()
+		if idle {
+			delete(s.children, key)
+		}
+		switch {
+		case wrote && idle:
+			gone = append(gone, c.InstanceID)
+		case wrote:
+			live = append(live, c.InstanceID)
+		}
+	}
+	return live, gone
+}
+
+// sessionTools need to know which agent is calling even without a session_id.
+var sessionTools = map[string]bool{"start_session": true, "claim_task": true, "update_task": true, "release_task": true}
+
+// identified refuses calls about sessions and claims from an agent the server
+// cannot tell from its siblings.
+func (s *Scope) identified(tool string, a Input) error {
+	if s == nil || !s.Shared || (a.SessionID == "" && !sessionTools[tool]) {
+		return nil
+	}
+	return scopeError("this client runs several sessions over one memory server and did not say which one is calling, so sessions and task claims are unavailable. Nothing was read or written. Tell the user: on OpenCode 1 run `thoth-lite hooks opencode` and restart it; otherwise update OpenCode. Project knowledge can still be read, and decisions, issues and evidence recorded, without a session_id")
 }
 
 // SetClient records the client's self-reported name once it is known.
@@ -62,6 +132,9 @@ func (s *Scope) SetClient(name string) {
 }
 
 func (s *Scope) client() string {
+	if s.parent != nil {
+		return s.parent.client()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.Client
@@ -78,6 +151,16 @@ const ScopePrefix = "isolation: "
 func (e *ScopeError) Error() string { return ScopePrefix + e.msg }
 
 func scopeError(msg string) error { return &ScopeError{msg} }
+
+// NewScopeError is for the integration boundaries outside this package.
+func NewScopeError(msg string) error { return scopeError(msg) }
+
+// NativeKey is how one of a client's own sessions is recorded: a hash, never
+// the raw identifier. Hooks and servers must derive the same value.
+func NativeKey(client, id string) string {
+	h := sha256.Sum256([]byte(client + "\x00" + id))
+	return hex.EncodeToString(h[:16])
+}
 
 // Project returns the project this scope is bound to, or "" when the scope is
 // unverified or its checkout is not registered yet. The first answer is kept:
@@ -170,11 +253,15 @@ func (s *Scope) authorize(ctx context.Context, b Backend, tool string, a Input) 
 			". Nothing was read or written. Continue your own task in " + project + "; to work on the other project, start an agent inside its checkout. memory_search may still look something up there")
 	}
 	// The client did not start the server in a checkout, so the project can
-	// only come from the agent's own sessions: moving to another project
-	// requires starting a session there.
-	if IsWrite(tool) && tool != "start_session" && a.SessionID == "" {
-		if in, total := s.attached(a.ProjectID); total > 0 && len(in) == 0 {
+	// only come from the agent's own sessions: writing to a project requires
+	// starting a session there. Hooks take the project from Git themselves.
+	if s.InstanceID != "" && IsWrite(tool) && tool != "start_session" && a.SessionID == "" {
+		switch in, total := s.attached(a.ProjectID); {
+		case len(in) > 0:
+		case total > 0:
 			return scopeError("your open session belongs to another project, so this write was refused. Check the project ID; if you really are switching, finish that session or call memory_start_session in project " + a.ProjectID + " first")
+		default:
+			return scopeError("this client does not say which checkout it works in, so a write needs your own open session in the project it names. Check that " + a.ProjectID + " is the project your user is working on, then call memory_start_session there (or pass the session_id you already have)")
 		}
 	}
 	return nil
@@ -208,10 +295,9 @@ func (s *Scope) authorizeCreate(ctx context.Context, b Backend, project string, 
 
 // Binding is the runtime owner of one session.
 type Binding struct {
-	Instance, NativeKey, Checkout string
-	// Live means the owner is presumed to be running; NativeSeen that its
-	// hooks reported within LiveWindow.
-	Live, NativeSeen bool
+	Instance, NativeKey, Process, Checkout string
+	// Live means the owner is presumed to be running.
+	Live bool
 }
 
 // ClaimHolder is the running agent behind an unexpired task claim.
@@ -229,9 +315,20 @@ type SessionState struct {
 	Tasks []string
 }
 
-// mine reports whether the binding belongs to this scope.
+// mine reports whether the binding belongs to this scope. A conversation that
+// was resumed in another window of its client belongs to that window. After
+// the user starts a new conversation in the same window, its server still
+// reports the first one, so a session the window's hook opened and no running
+// server uses is recognized by the client program.
 func (s *Scope) mine(b Binding) bool {
-	return (s.InstanceID != "" && b.Instance == s.InstanceID) || (s.NativeKey != "" && b.NativeKey == s.NativeKey)
+	if s.InstanceID != "" && b.Instance == s.InstanceID {
+		return true
+	}
+	sameProcess := s.Process != "" && b.Process == s.Process
+	if s.NativeKey != "" && b.NativeKey == s.NativeKey {
+		return sameProcess || s.Process == "" || b.Process == ""
+	}
+	return sameProcess && b.NativeKey != "" && (b.Instance == "" || !b.Live)
 }
 
 // unattached reports a session a lifecycle hook opened for its client, which
@@ -240,27 +337,22 @@ func (b Binding) unattached() bool { return b.Instance == "" && b.NativeKey != "
 
 var errSessionBusy = scopeError("that session belongs to another agent that is running now. Do not continue its work: call memory_start_session to open your own session and keep to your own task")
 
-// own checks that this scope may write to the session and says how to record
-// it. It is called with the write lock held.
-func (s *Scope) own(b Binding, found bool) (clearNative bool, e error) {
+// own checks that this scope may write to the session, and says whether that
+// takes it over from an agent that is gone. It is called with the write lock
+// held.
+func (s *Scope) own(b Binding, found bool) (takeover bool, e error) {
 	switch {
 	case !found, s.mine(b):
 		return false, nil
-	case s.InstanceID == "":
-		// A hook only ever writes to the session it opened.
-		return false, errSessionBusy
-	case b.unattached() && b.Live:
-		if s.Checkout != "" && b.Checkout != "" && s.Checkout != b.Checkout {
-			return false, errSessionBusy
-		}
-		return false, nil
-	case b.Live:
+	case s.InstanceID == "", b.Live:
+		// A hook only ever writes to the session it opened, and nobody takes
+		// over a running agent's session, attached to a server or not.
 		return false, errSessionBusy
 	}
-	// The previous owner is gone: this is an explicit, deliberate resume. Its
-	// hooks lose the session too, unless they are still reporting (the client
-	// only restarted its MCP server).
-	return !b.NativeSeen, nil
+	// The previous owner is gone: this is an explicit, deliberate resume. If it
+	// was only restarting its server it finds the session taken, instead of two
+	// agents both believing that it is theirs.
+	return true, nil
 }
 
 // checkClaim refuses a task that another running agent holds under the same
@@ -288,22 +380,35 @@ func (s *Scope) checkClaim(h ClaimHolder, a Input) error {
 	return nil
 }
 
-// scopedContext annotates a briefing with who is running what, and keeps
-// another running agent's working notes out of it.
+// hidden lists the sessions other agents are running now. Their working notes
+// (checkpoints, observations, notes) stay out of everything this agent reads.
+func (s *Scope) hidden(states []SessionState) (hide []string) {
+	if s == nil {
+		return nil
+	}
+	for _, st := range states {
+		if st.Live && !s.mine(st.Binding) {
+			hide = append(hide, st.Session)
+		}
+	}
+	return hide
+}
+
+func othersRunning(ctx context.Context, b Backend, s *Scope, project string) ([]string, error) {
+	if s == nil {
+		return nil, nil
+	}
+	states, e := b.SessionStates(ctx, project)
+	return s.hidden(states), e
+}
+
+// scopedContext annotates a briefing with who is running what.
 func scopedContext(ctx context.Context, b Backend, s *Scope, project string) (map[string][]Row, []SessionState, error) {
 	states, e := b.SessionStates(ctx, project)
 	if e != nil {
 		return nil, nil, e
 	}
-	var hide []string
-	if s != nil {
-		for _, st := range states {
-			if st.Live && !s.mine(st.Binding) && !st.unattached() {
-				hide = append(hide, st.Session)
-			}
-		}
-	}
-	sections, e := b.Context(ctx, project, hide)
+	sections, e := b.Context(ctx, project, s.hidden(states))
 	return sections, states, e
 }
 
@@ -375,6 +480,8 @@ func sessionView(ctx context.Context, b Backend, s *Scope, a Input) (any, error)
 	if a.SessionID == "" {
 		return nil, errors.New("session_id required")
 	}
+	// The session's row is read before its owner, so an agent that attaches in
+	// between is still seen.
 	row, checkpoint, e := b.Session(ctx, a.ProjectID, a.SessionID)
 	if e != nil {
 		return nil, e
@@ -397,8 +504,8 @@ func sessionView(ctx context.Context, b Backend, s *Scope, a Input) (any, error)
 				row["owner"] = s.owner(st)
 			}
 		}
-		if row["owner"] == ownerRunning {
-			out["warning"] = "Another agent is running this session now. This is its work, not yours: do not continue it."
+		if s != nil && (row["owner"] == ownerRunning || row["owner"] == ownerUnattached) {
+			return nil, errSessionBusy
 		}
 	}
 	return out, nil
