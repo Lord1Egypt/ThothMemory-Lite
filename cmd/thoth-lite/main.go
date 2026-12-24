@@ -71,6 +71,10 @@ Manage memory:
   export PROJECT > FILE         portable project export (readable by Lite and UltraLite)
   import < FILE                 fast-forward import; never overwrites newer state
   attest PROJECT EVIDENCE OPERATION STATEMENT   owner review of reported evidence
+  pin PROJECT RECORD            show a record at the top of every briefing (at most 10);
+                                unpin PROJECT RECORD takes it off
+  metrics on|off|show|reset     optional local counters of tool calls: how many, how
+                                long, how many bytes. Off by default, never sent anywhere
   permissions PRINCIPAL ...     narrow, read-only or revoke a client credential
   instructions [--dir PATH]     add the shared memory protocol to AGENTS.md/CLAUDE.md
   hooks codex|claude|opencode [--scope project|user] [--dir PATH] [--yes]
@@ -241,6 +245,22 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		return json.NewEncoder(os.Stdout).Encode(v)
+	case "pin", "unpin":
+		if len(rest) != 2 || !memory.UUID(rest[0]) || !memory.UUID(rest[1]) {
+			return errors.New("usage: " + cmd + " PROJECT_ID RECORD_ID")
+		}
+		s, release, e := lite.Open(ctx, h)
+		if e != nil {
+			return e
+		}
+		defer release()
+		if e = s.Pin(ctx, strings.ToLower(rest[0]), strings.ToLower(rest[1]), cmd == "pin"); e != nil {
+			return e
+		}
+		fmt.Println("Done. Agents see this in their next briefing.")
+		return nil
+	case "metrics":
+		return metrics(ctx, h, rest)
 	case "connect", "disconnect":
 		exe, e := os.Executable()
 		if e != nil {
@@ -382,6 +402,50 @@ func errOrNil(e error) error {
 
 // inspect runs read tools as the local owner through the same validated path
 // MCP clients use. Stored content is printed as data, never interpreted.
+func metrics(ctx context.Context, h lite.Home, args []string) error {
+	s, release, e := lite.Open(ctx, h)
+	if e != nil {
+		return e
+	}
+	defer release()
+	switch first(args) {
+	case "on", "off":
+		if e = h.SetMetrics(args[0] == "on"); e != nil {
+			return e
+		}
+		fmt.Println("Metrics are " + args[0] + " for agents that start from now on. They stay in this database.")
+		return nil
+	case "reset":
+		if e = s.ResetMetrics(ctx); e != nil {
+			return e
+		}
+		fmt.Println("Metrics deleted.")
+		return nil
+	case "", "show":
+	default:
+		return errors.New("usage: metrics on|off|show|reset")
+	}
+	rows, e := s.Metrics(ctx, time.Now().UTC().AddDate(0, 0, -29).Format("2006-01-02"))
+	if e != nil {
+		return e
+	}
+	state := "off"
+	if h.MetricsOn() {
+		state = "on"
+	}
+	fmt.Printf("Metrics are %s. Calls of the last 30 days; running agents add theirs every few minutes.\n", state)
+	if len(rows) == 0 {
+		return nil
+	}
+	fmt.Printf("%-22s %8s %8s %7s %9s %10s %11s %8s %7s\n", "tool", "calls", "refused", "failed", "results", "bytes", "omitted", "avg ms", "<=20ms")
+	for _, r := range rows {
+		n := func(k string) float64 { v, _ := r[k].(float64); return v }
+		fmt.Printf("%-22s %8.0f %8.0f %7.0f %9.0f %10.0f %11.0f %8.1f %6.0f%%\n", r["tool"], n("calls"), n("refused"), n("failed"), n("results"), n("bytes"), n("omitted_bytes"), n("microseconds")/n("calls")/1000, 100*n("le_20")/n("calls"))
+	}
+	fmt.Println("omitted = bytes left out of briefings by shortening or max_bytes. A token is several bytes; how many depends on the model.")
+	return nil
+}
+
 func inspect(ctx context.Context, h lite.Home, cmd string, args []string) error {
 	head, args := flag(args, "--head")
 	state, args := flag(args, "--state")

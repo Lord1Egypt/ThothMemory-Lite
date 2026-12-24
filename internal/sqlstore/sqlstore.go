@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -33,6 +34,12 @@ type Dialect struct {
 	// WriteTx and SnapshotTx are the options for mutations and exports.
 	WriteTx, SnapshotTx *sql.TxOptions
 }
+
+var (
+	errNotPinned   = errors.New("that record is not pinned")
+	errNoRecord    = errors.New("no such record in this project")
+	errTooManyPins = fmt.Errorf("a project holds at most %d pins; remove one first", memory.MaxPins)
+)
 
 type Store struct {
 	DB *sql.DB
@@ -61,7 +68,7 @@ func (s *Store) ignoreDuplicate(e error) error {
 // Column naming conventions shared by every query: these names decode as
 // booleans or nested JSON; names ending in _at are timestamps.
 var boolColumns = map[string]bool{"owner_attested": true, "superseded": true, "stale": true}
-var jsonColumns = map[string]bool{"counts": true}
+var jsonColumns = map[string]bool{"counts": true, "blockers": true, "task_ids": true, "evidence_ids": true}
 var numericTypes = map[string]bool{"TINYINT": true, "SMALLINT": true, "MEDIUMINT": true, "INT": true, "BIGINT": true, "DECIMAL": true, "DOUBLE": true, "FLOAT": true, "INTEGER": true}
 
 type queryer interface {

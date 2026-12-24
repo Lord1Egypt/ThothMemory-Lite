@@ -267,12 +267,12 @@ func TestUpgradeFromSchema3KeepsHistoryAndOldSessions(t *testing.T) {
 	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "claim-old", "expected_revision": 1}, false)
 	c.Close()
 	// Take the file back to what 0.1.0-dev left behind.
-	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
+	for _, q := range backToSchema3 {
 		w.exec(q)
 	}
 	db := filepath.Join(w.home, "memory.db")
 	before := dbDigests(t, db, append([]string{"project_aliases", "client_integrations"}, ultraliteTables...))
-	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "005_native_sessions.sql") {
+	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "009_retrieval_metrics.sql") {
 		t.Fatal(out)
 	}
 	for table, want := range before {
@@ -352,7 +352,7 @@ func TestManyProcessesMigrateAtOnce(t *testing.T) {
 	sess := w.start(c, p, head, "start-old")
 	invoke(t, c, "checkpoint_session", checkpointArgs(p, sess, head, "checkpoint-old", 1), false)
 	c.Close()
-	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
+	for _, q := range backToSchema3 {
 		w.exec(q)
 	}
 	want := w.migrationCount() + 2
@@ -422,3 +422,8 @@ func TestRestoreIsRefusedWhileAgentsWork(t *testing.T) {
 		t.Fatal("not the backup's state")
 	}
 }
+
+// backToSchema3 undoes the migrations after the one 0.1.0 ended with.
+var backToSchema3 = []string{"DROP TABLE retrieval_metrics", "DROP TABLE record_pins", "DROP TABLE record_tags", "DROP TABLE memory_relations", "DROP TABLE resource_fences", "DROP TABLE resource_leases",
+	"DROP TABLE checkpoint_evidence", "DROP TABLE checkpoint_tasks", "DROP TABLE checkpoints",
+	"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"}

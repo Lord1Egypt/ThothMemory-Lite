@@ -25,6 +25,7 @@ type SearchQuery struct {
 	Text, TaskID, Agent, EvidenceID, ExactID, CurrentRevision string
 	After, Before                                             *time.Time
 	Limit, Offset                                             int
+	Tag                                                       string
 	// Hide lists sessions whose working notes are left out.
 	Hide []string
 }
@@ -64,8 +65,14 @@ type Backend interface {
 	Context(ctx context.Context, project string, hide []string) (map[string][]Row, error)
 	// Session returns one session and its latest checkpoint, or nil rows.
 	Session(ctx context.Context, project, session string) (row, checkpoint Row, err error)
+	// Edges returns the relations and supersessions that touch ids, without
+	// those that start in a working note of a session in hide.
+	Edges(ctx context.Context, project string, ids, hide []string) ([]Edge, error)
+	// Titles describes records and evidence by ID.
+	Titles(ctx context.Context, project string, ids []string) ([]Row, error)
 	// SessionStates describes the runtime owners of a project's unfinished,
-	// bound sessions, most recently seen first (at most 50).
+	// bound sessions, most recently seen first: all running ones and at most 50
+	// in total otherwise.
 	SessionStates(ctx context.Context, project string) ([]SessionState, error)
 	Overview(ctx context.Context, all bool, ids []string) ([]Row, error)
 	Explore(ctx context.Context, project string, q ExploreQuery) ([]Row, error)
@@ -77,7 +84,7 @@ type StatusReporter interface {
 	Status(ctx context.Context) (Row, error)
 }
 
-var ContextSections = []string{"project", "tasks", "sessions", "checkpoints", "handoff", "decisions_and_issues", "ideas_and_notes", "evidence"}
+var ContextSections = []string{"project", "pinned", "tasks", "sessions", "checkpoints", "handoff", "decisions_and_issues", "ideas_and_notes", "evidence"}
 
 // Requirement is the evidence a task state demands: passing evidence of one
 // of Kinds, bound to the same task and full revision, owner-attested if set.
@@ -88,6 +95,15 @@ type Requirement struct {
 
 type RecordInput struct {
 	Project, Task, Session, Kind, Title, Body, Revision, Principal, Agent, Evidence, Supersedes string
+}
+
+// CheckpointInput is the structured part of a checkpoint or handoff record.
+type CheckpointInput struct {
+	Project, Session, Record, Kind, NextAction string
+	Blockers, Tasks, Evidence                  []string
+}
+type RelationInput struct {
+	Project, Relation, FromRecord, FromEvidence, To, Principal, Agent string
 }
 type EvidenceInput struct {
 	Project, Task, SourceKind, Locator, Revision, Digest, Outcome, Summary, ReportedBy string
@@ -141,6 +157,19 @@ type Tx interface {
 	// body in the project, used to suppress duplicate notes and ideas.
 	FindRecord(ctx context.Context, project, kind, title, body string) (Row, bool, error)
 	InsertRecord(ctx context.Context, r RecordInput) (Row, error)
+	// InsertCheckpoint adds the structured part and returns the sequence number.
+	InsertCheckpoint(ctx context.Context, c CheckpointInput) (int64, error)
+	InsertTags(ctx context.Context, project, record string, tags []string) error
+	// InsertRelation returns the existing relation if it is already recorded.
+	InsertRelation(ctx context.Context, r RelationInput) (Row, error)
+	// Has reports whether the project has that row in records, evidence or tasks.
+	Has(ctx context.Context, table, project, id string) (bool, error)
+	Leases(ctx context.Context, project string) ([]Lease, error)
+	SaveLease(ctx context.Context, project string, l Lease, expires time.Time) (string, error)
+	DropLease(ctx context.Context, project, resource string) error
+	DropLeasesOf(ctx context.Context, project, session string) error
+	// NextFence returns a generation larger than any the project has seen.
+	NextFence(ctx context.Context, project string) (int64, error)
 	InsertEvidence(ctx context.Context, e EvidenceInput) (Row, error)
 	InsertAttestation(ctx context.Context, project, evidence, principal, statement string) (Row, error)
 	InsertEvent(ctx context.Context, e EventInput) error

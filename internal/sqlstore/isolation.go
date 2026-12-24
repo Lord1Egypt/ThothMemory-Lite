@@ -121,12 +121,21 @@ func (s *Store) SessionStates(ctx context.Context, project string) ([]memory.Ses
 	if e != nil {
 		return nil, e
 	}
+	leases, e := s.leases(ctx, s.DB, now, project)
+	if e != nil {
+		return nil, e
+	}
 	out := make([]memory.SessionState, len(r))
 	for n, row := range r {
 		out[n] = memory.SessionState{Session: text(row["id"]), Agent: text(row["agent_id"]), Branch: text(row["branch"]), LastSeen: text(row["seen_at"]), Binding: binding(row), Tasks: []string{}}
 		for _, h := range claims {
 			if h["session_id"] == row["id"] {
 				out[n].Tasks = append(out[n].Tasks, text(h["task_id"]))
+			}
+		}
+		for _, l := range leases {
+			if l.Held && l.Session == row["id"] {
+				out[n].Leases = append(out[n].Leases, memory.Row{"resource": l.Label, "resource_kind": l.Kind, "generation": l.Generation, "expires_at": l.Expires})
 			}
 		}
 	}
@@ -145,11 +154,11 @@ func (s *Store) Session(ctx context.Context, project, session string) (memory.Ro
 	if e != nil || len(r) == 0 {
 		return nil, nil, e
 	}
-	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,created_at DESC,id LIMIT 1", project, session)
+	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,(SELECT c.sequence FROM checkpoints c WHERE c.record_id=records.id) DESC,created_at DESC,id LIMIT 1", project, session)
 	if e != nil || len(c) == 0 {
 		return r[0], nil, e
 	}
-	return r[0], c[0], nil
+	return r[0], c[0], s.structured(ctx, c)
 }
 
 // OwnSession returns the session if it is unfinished and the client session
@@ -207,7 +216,7 @@ func (s *Store) ForgetRuntime(ctx context.Context) error {
 		return s.D.Wrap(e)
 	}
 	defer t.Rollback()
-	for _, table := range []string{"task_claim_holders", "session_bindings", "agent_instances"} {
+	for _, table := range []string{"resource_leases", "task_claim_holders", "session_bindings", "agent_instances"} {
 		if _, e = t.ExecContext(ctx, "DELETE FROM "+table); e != nil {
 			return s.D.Wrap(e)
 		}

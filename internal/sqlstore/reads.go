@@ -81,7 +81,11 @@ func withoutNotesOf(hide []string, prefix, kind string) (string, []any) {
 }
 
 func (s *Store) LatestHandoff(ctx context.Context, project string) ([]memory.Row, error) {
-	return s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND kind='handoff' ORDER BY created_at DESC,id LIMIT 1", project)
+	r, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND kind='handoff' ORDER BY created_at DESC,id LIMIT 1", project)
+	if e != nil {
+		return nil, e
+	}
+	return r, s.structured(ctx, r)
 }
 
 // Search matches the NFC/lowercase literal phrase, or every query term as a
@@ -117,6 +121,10 @@ func (s *Store) Search(ctx context.Context, project string, q memory.SearchQuery
 			args = append(args, f.v)
 		}
 	}
+	if q.Tag != "" {
+		where = append(where, "EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=u.id AND t.tag=?)")
+		args = append(args, q.Tag)
+	}
 	if q.After != nil {
 		where = append(where, "u.created_at>=?")
 		args = append(args, s.D.Time(*q.After))
@@ -135,7 +143,10 @@ func (s *Store) Search(ctx context.Context, project string, q memory.SearchQuery
 	for _, r := range out {
 		r["provenance"] = memory.Row{"principal": r["principal_id"], "agent": r["agent_id"], "evidence_id": r["evidence_id"], "trust": "reported"}
 	}
-	return out, e
+	if e != nil {
+		return nil, e
+	}
+	return out, s.annotate(ctx, project, q.Hide, out)
 }
 
 func (s *Store) Context(ctx context.Context, project string, hide []string) (map[string][]memory.Row, error) {
@@ -151,17 +162,30 @@ func (s *Store) Context(ctx context.Context, project string, hide []string) (map
 	}
 	queries := map[string]string{
 		"project":              "SELECT " + memory.ProjectColumns + " FROM projects WHERE id=?",
+		"pinned":               "SELECT " + prefixed("r", memory.RecordColumns) + ",EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) AS superseded FROM record_pins p JOIN records r ON r.id=p.record_id WHERE p.project_id=? ORDER BY p.pinned_at,r.id",
 		"tasks":                "SELECT " + memory.TaskColumns + " FROM tasks WHERE project_id=? ORDER BY (state IN ('active','blocked')) DESC,updated_at DESC,id LIMIT 12",
 		"sessions":             "SELECT " + memory.SessionColumns + sessionStatus + " FROM sessions WHERE project_id=? ORDER BY started_at DESC,id LIMIT 4",
 		"checkpoints":          "SELECT " + memory.RecordColumns + " FROM records WHERE project_id=? AND session_id IS NOT NULL AND kind='observation'" + notHidden("checkpoints", "session_id", "") + " ORDER BY created_at DESC,id LIMIT 4",
 		"handoff":              "SELECT " + memory.RecordColumns + " FROM records WHERE project_id=? AND kind='handoff' ORDER BY created_at DESC,id LIMIT 1",
-		"decisions_and_issues": "SELECT " + prefixed("r", memory.RecordColumns) + " FROM records r WHERE r.project_id=? AND r.kind IN ('decision','issue') AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) ORDER BY r.created_at DESC,r.id LIMIT 8",
+		"decisions_and_issues": "SELECT " + prefixed("r", memory.RecordColumns) + ",EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=r.id AND t.tag='critical') AS is_critical FROM records r WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 40",
 		"ideas_and_notes":      "SELECT " + prefixed("r", memory.RecordColumns) + " FROM records r WHERE r.project_id=? AND r.kind IN ('idea','note')" + notHidden("ideas_and_notes", "r.session_id", "r.kind='note' AND r.session_id IS NOT NULL AND ") + " AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) ORDER BY r.created_at DESC,r.id LIMIT 8",
 		"evidence":             "SELECT " + prefixed("e", memory.EvidenceColumns) + ",EXISTS(SELECT 1 FROM attestations x WHERE x.evidence_id=e.id) AS owner_attested FROM evidence e WHERE e.project_id=? ORDER BY e.created_at DESC,e.id LIMIT 8",
 	}
 	out := map[string][]memory.Row{}
 	for _, name := range memory.ContextSections {
 		v, e := s.rows(ctx, s.DB, queries[name], append([]any{project}, args[name]...)...)
+		if e != nil {
+			return nil, e
+		}
+		switch name {
+		case "decisions_and_issues":
+			v = currentWork(v, 8)
+			e = s.annotate(ctx, project, hide, v)
+		case "pinned", "ideas_and_notes":
+			e = s.annotate(ctx, project, hide, v)
+		case "checkpoints", "handoff":
+			e = s.structured(ctx, v)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -185,7 +209,7 @@ func (s *Store) Overview(ctx context.Context, all bool, ids []string) ([]memory.
 		","+latest("records", " AND x.kind='observation' AND x.session_id IS NOT NULL", "created_at")+" AS checkpoint_ref"+
 		","+latest("evidence", "", "created_at")+" AS evidence_ref"+
 		",(SELECT COUNT(*) FROM sessions x WHERE x.project_id=p.id AND x.finished_at IS NULL) AS incomplete_sessions"+
-		",(SELECT COUNT(*) FROM records r WHERE r.project_id=p.id AND r.kind='issue' AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id)) AS open_issues"+
+		",(SELECT COUNT(*) FROM records r WHERE r.project_id=p.id AND r.kind='issue' AND "+notSuperseded("r")+" AND "+unresolved+") AS open_issues"+
 		",(SELECT COUNT(*) FROM records r WHERE r.project_id=p.id AND r.kind='decision' AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id)) AS current_decisions"+
 		",(SELECT COUNT(*) FROM evidence x WHERE x.project_id=p.id) AS evidence_total"+
 		",(SELECT COUNT(*) FROM attestations x WHERE x.project_id=p.id) AS evidence_attested"+

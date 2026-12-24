@@ -23,6 +23,7 @@ import (
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/mcptools"
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/memory"
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/sqlite"
+	"github.com/Lord1Egypt/ThothMemory-Lite/internal/sqlstore"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -269,6 +270,11 @@ func Stdio(ctx context.Context, h Home, tokenFile string, bind Binding) error {
 		},
 		Succeeded: func() { lastOp.Store(time.Now().UnixNano()) },
 	}
+	var counts *metrics
+	if h.MetricsOn() {
+		counts = &metrics{rows: map[[2]string]*sqlstore.Metric{}}
+		obs.Called = counts.called
+	}
 	beat, stop := context.WithCancel(ctx)
 	beating := make(chan struct{})
 	go func() {
@@ -287,6 +293,9 @@ func Stdio(ctx context.Context, h Home, tokenFile string, bind Binding) error {
 				for _, id := range gone {
 					_ = s.EndInstance(beat, id)
 				}
+				if counts != nil {
+					_ = counts.flush(beat, s)
+				}
 			}
 		}
 	}()
@@ -301,6 +310,11 @@ func Stdio(ctx context.Context, h Home, tokenFile string, bind Binding) error {
 		if err := s.EndInstance(done, id); err != nil {
 			fmt.Fprintln(os.Stderr, "thoth-lite: could not record the end of this agent:", memory.SafeError(err))
 			break
+		}
+	}
+	if counts != nil {
+		if err := counts.flush(done, s); err != nil {
+			fmt.Fprintln(os.Stderr, "thoth-lite: could not store metrics:", memory.SafeError(err))
 		}
 	}
 	if n := lastOp.Load(); n != 0 && client != "" {
