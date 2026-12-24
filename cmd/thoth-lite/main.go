@@ -68,7 +68,9 @@ Manage memory:
   import-ultralite [--from DIR | --file DB]
                                 copy ThothMemory UltraLite memory into a new Lite data
                                 directory; the UltraLite files are only read
-  export PROJECT > FILE         portable project export (readable by Lite and UltraLite)
+  export PROJECT [--format 1] > FILE
+                                portable project export; format 1 is readable by UltraLite and
+                                Lite before 0.2.0, without checkpoint fields, relations and tags
   import < FILE                 fast-forward import; never overwrites newer state
   attest PROJECT EVIDENCE OPERATION STATEMENT   owner review of reported evidence
   pin PROJECT RECORD            show a record at the top of every briefing (at most 10);

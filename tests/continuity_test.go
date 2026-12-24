@@ -467,6 +467,13 @@ func TestExportCarriesTheNewRows(t *testing.T) {
 	if e != nil || !strings.Contains(doc, `"format_version": 2`) || strings.Contains(doc, "resource_leases") {
 		t.Fatalf("export: %v", e)
 	}
+	plain, e := run(t, w.home, nil, "export", p, "--format", "1")
+	if e != nil || !strings.Contains(plain, `"format_version": 1`) || strings.Contains(plain, "record_tags") {
+		t.Fatalf("export in format 1: %v", e)
+	}
+	if out, e := run(t, emptyMemory(t).home, []byte(plain), "import"); e != nil {
+		t.Fatal(out)
+	}
 	target := emptyMemory(t)
 	for _, d := range []string{old, doc, doc} { // the older state first, then the new one, twice
 		if out, e := run(t, target.home, []byte(d), "import"); e != nil {

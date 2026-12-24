@@ -250,8 +250,18 @@ func payloadSum(version int, p map[string][]json.RawMessage) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Export writes one project from a consistent snapshot.
+// Export writes one project from a consistent snapshot, in the oldest format
+// that holds all of it.
 func Export(ctx context.Context, b Backend, project string, w io.Writer) (*Document, error) {
+	return ExportFormat(ctx, b, project, FormatVersion, w)
+}
+
+// ExportFormat leaves out what formats after newest added, for a reader that
+// does not know them. The document does not say so; callers have to.
+func ExportFormat(ctx context.Context, b Backend, project string, newest int, w io.Writer) (*Document, error) {
+	if newest < 1 || newest > FormatVersion {
+		return nil, fmt.Errorf("format must be 1 to %d", FormatVersion)
+	}
 	if !memory.UUID(project) {
 		return nil, errors.New("project UUID required")
 	}
@@ -267,7 +277,7 @@ func Export(ctx context.Context, b Backend, project string, w io.Writer) (*Docum
 	defer r.Close(context.WithoutCancel(ctx))
 	info := b.Info()
 	doc := &Document{Format: Format, FormatVersion: 1, ExportID: newID(), ExportedAt: time.Now().UTC().Format(time.RFC3339), Source: Source{info.Product, info.Edition, info.Version, schema}, ProjectID: project, Counts: map[string]int{}, Payload: map[string][]json.RawMessage{}}
-	for _, t := range Tables {
+	for _, t := range tables(newest) {
 		rows, e := r.Select(ctx, t, project)
 		if e != nil {
 			return nil, e
