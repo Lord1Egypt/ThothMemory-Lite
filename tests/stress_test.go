@@ -100,6 +100,7 @@ type stress struct {
 	live       map[string]bool // private markers of sessions with no handoff
 	acked      []write
 	holders    map[string]int
+	fences     map[string]int // the last generation seen of a file
 	violations map[string][]string
 	latencies  map[string][]time.Duration
 	refusals   int
@@ -114,7 +115,7 @@ func newStress(t *testing.T, n int, length time.Duration) *stress {
 	if out, e := run(t, w.home, nil, "init"); e != nil {
 		t.Fatal(out)
 	}
-	s := &stress{w: w, length: length, calm: 250, live: map[string]bool{}, holders: map[string]int{}, violations: map[string][]string{}, latencies: map[string][]time.Duration{}}
+	s := &stress{w: w, length: length, calm: 250, live: map[string]bool{}, holders: map[string]int{}, fences: map[string]int{}, violations: map[string][]string{}, latencies: map[string][]time.Duration{}}
 	alpha, headA := w.checkout("alpha")
 	beta, headB := w.checkout("beta")
 	tree := filepath.Join(t.TempDir(), "tree")
@@ -380,7 +381,7 @@ func (s *stress) step(a *stressAgent) {
 	switch k := a.rnd.Intn(20); k {
 	case 0, 1, 2, 3:
 		op := a.op("checkpoint")
-		out, failed := s.write(a, "checkpoint_session", own(op, map[string]any{"expected_revision": a.revision, "git_revision": p.head, "body": a.marker + " " + op + "."}))
+		out, failed := s.write(a, "checkpoint_session", own(op, map[string]any{"expected_revision": a.revision, "git_revision": p.head, "body": a.marker + " " + op + ".", "next_action": a.marker, "blockers": []string{a.marker}}))
 		if failed {
 			s.violation("refused own work", "%s checkpoint at revision %d (stored: %d): %s", a.id, a.revision, s.w.sql("SELECT revision FROM sessions WHERE id=?", a.session), out)
 			return
@@ -397,7 +398,9 @@ func (s *stress) step(a *stressAgent) {
 		if out, failed := s.write(a, "record_decision", own(op, map[string]any{"title": "Decision " + op, "body": "Shared by " + a.id})); failed {
 			s.violation("refused own work", "%s decision: %s", a.id, out)
 		}
-	case 6, 7, 8:
+	case 6:
+		s.edit(a, own)
+	case 7, 8:
 		s.work(a, p.tasks[a.rnd.Intn(len(p.tasks))], own)
 	case 9, 10:
 		s.refresh(a)
@@ -443,7 +446,7 @@ func (s *stress) step(a *stressAgent) {
 		s.mu.Lock()
 		args, tool := a.sent, a.sentTool
 		s.mu.Unlock()
-		if args != nil && args["session_id"] == a.session && tool != "claim_task" {
+		if args != nil && args["session_id"] == a.session && tool != "claim_task" && tool != "acquire_lease" {
 			if out, failed, lost := s.send(a, tool, args); failed && !lost {
 				s.violation("refused own work", "%s retry of %s: %s", a.id, tool, out)
 			}
@@ -507,6 +510,50 @@ func (s *stress) work(a *stressAgent, task string, own func(string, map[string]a
 	s.mu.Unlock()
 	if out, failed := s.write(a, "release_task", own(a.op("release"), map[string]any{"task_id": task, "expected_revision": n + 1})); failed {
 		s.violation("refused own work", "%s release: %s", a.id, out)
+	}
+}
+
+// edit leases one of a few files or the directory they are in, holds it and
+// gives it back. Nobody else may be told that they have it in between.
+func (s *stress) edit(a *stressAgent, own func(string, map[string]any) map[string]any) {
+	file := a.rnd.Intn(4)
+	args := map[string]any{"resource": filepath.Join(s.w.home, a.project.id, fmt.Sprint(file))}
+	if file == 0 {
+		args = map[string]any{"resource": filepath.Join(s.w.home, a.project.id), "resource_kind": "directory"}
+	}
+	out, failed := s.write(a, "acquire_lease", own(a.op("lease"), args))
+	if failed {
+		return // somebody else has it
+	}
+	generation, _ := strconv.Atoi(regexp.MustCompile(`"generation":(\d+)`).FindStringSubmatch(out)[1])
+	key := func(n int) string { return fmt.Sprint(a.project.id, " file ", n) }
+	s.mu.Lock()
+	for n := 1; n < 4; n++ {
+		if holder, held := s.holders[key(n)]; held && (file == 0 || n == file) {
+			s.mu.Unlock()
+			s.violation("two holders", "file %d: agents %d and %d", n, holder, a.n)
+			s.mu.Lock()
+		}
+		if file == 0 || n == file {
+			s.holders[key(n)] = a.n
+		}
+	}
+	last := s.fences[a.project.id+fmt.Sprint(file)]
+	s.fences[a.project.id+fmt.Sprint(file)] = generation
+	s.mu.Unlock()
+	if generation <= last {
+		s.violation("generation went back", "file %d: %d after %d", file, generation, last)
+	}
+	time.Sleep(time.Duration(a.rnd.Intn(20)) * time.Millisecond)
+	s.mu.Lock()
+	for n := 1; n < 4; n++ {
+		if file == 0 || n == file {
+			delete(s.holders, key(n))
+		}
+	}
+	s.mu.Unlock()
+	if out, failed := s.write(a, "release_lease", own(a.op("unlease"), map[string]any{"generation": generation})); failed {
+		s.violation("refused own work", "%s release of a lease: %s", a.id, out)
 	}
 }
 
@@ -650,6 +697,8 @@ func (s *stress) verify() {
 	count("cross-project write", "SELECT COUNT(*) FROM records WHERE body LIKE 'STRAY%' AND title='STRAY'")
 	count("cross-project write", "SELECT COUNT(*) FROM events e JOIN sessions s ON s.id=e.session_id WHERE e.project_id<>s.project_id")
 	count("reassigned session", "SELECT COUNT(*) FROM session_bindings b JOIN sessions s ON s.id=b.session_id WHERE b.project_id<>s.project_id")
+	count("checkpoint order", "SELECT COUNT(*) FROM (SELECT session_id FROM checkpoints GROUP BY session_id HAVING MAX(sequence)<>COUNT(*))")
+	count("checkpoint without its structure", "SELECT COUNT(*) FROM records r WHERE r.session_id IS NOT NULL AND r.title IN ('Session checkpoint','Client lifecycle') AND NOT EXISTS(SELECT 1 FROM checkpoints c WHERE c.record_id=r.id AND c.session_id=r.session_id)")
 	// A session holds one agent's private notes and no other's.
 	rows, e := db.Query("SELECT session_id,project_id,body FROM records WHERE body LIKE 'PRIVATE-%'")
 	if e != nil {
