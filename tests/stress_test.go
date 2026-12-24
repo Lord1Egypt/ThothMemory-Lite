@@ -31,7 +31,8 @@ import (
 //
 // By default it is a short run with 8 agents. THOTH_STRESS_AGENTS=2,4,8,16,32
 // and THOTH_STRESS_SECONDS=60 make it a sustained one; THOTH_STRESS_REPORT
-// names a file that receives one JSON line per run.
+// names a file that receives one JSON line per run, and THOTH_STRESS_KILL_MS the
+// shortest time between two kills (default 250).
 func TestConcurrentAgents(t *testing.T) {
 	counts, seconds := "8", 3
 	if v := os.Getenv("THOTH_STRESS_AGENTS"); v != "" {
@@ -93,6 +94,7 @@ type stress struct {
 	hosts    []*host
 	projects []*stressProject
 	length   time.Duration
+	calm     int // milliseconds between two kills, at least
 
 	mu         sync.Mutex
 	live       map[string]bool // private markers of sessions with no handoff
@@ -112,11 +114,14 @@ func newStress(t *testing.T, n int, length time.Duration) *stress {
 	if out, e := run(t, w.home, nil, "init"); e != nil {
 		t.Fatal(out)
 	}
-	s := &stress{w: w, length: length, live: map[string]bool{}, holders: map[string]int{}, violations: map[string][]string{}, latencies: map[string][]time.Duration{}}
+	s := &stress{w: w, length: length, calm: 250, live: map[string]bool{}, holders: map[string]int{}, violations: map[string][]string{}, latencies: map[string][]time.Duration{}}
 	alpha, headA := w.checkout("alpha")
 	beta, headB := w.checkout("beta")
 	tree := filepath.Join(t.TempDir(), "tree")
 	w.git(alpha, "worktree", "add", "-q", "-b", "tree", tree)
+	if v, e := strconv.Atoi(os.Getenv("THOTH_STRESS_KILL_MS")); e == nil {
+		s.calm = v
+	}
 	setup := native{t, w.server("claude", alpha, "--bind", "none"), nil}
 	for i, dir := range []string{alpha, beta} {
 		p := &stressProject{name: filepath.Base(dir), head: []string{headA, headB}[i]}
@@ -300,8 +305,11 @@ func (s *stress) foreign(a *stressAgent, where, out string) {
 // that the checkpoint in it is the agent's own latest one.
 func (s *stress) refresh(a *stressAgent) {
 	out, failed, lost := s.send(a, "get_session", map[string]any{"project_id": a.project.id, "session_id": a.session})
-	if lost {
-		return
+	for try := 0; lost && try < 20; try++ {
+		// Without an answer the agent would go on with an outdated revision,
+		// and rightly be refused.
+		time.Sleep(20 * time.Millisecond)
+		out, failed, lost = s.send(a, "get_session", map[string]any{"project_id": a.project.id, "session_id": a.session})
 	}
 	if failed {
 		s.violation("refused own work", "%s get_session: %s", a.id, out)
@@ -374,7 +382,7 @@ func (s *stress) step(a *stressAgent) {
 		op := a.op("checkpoint")
 		out, failed := s.write(a, "checkpoint_session", own(op, map[string]any{"expected_revision": a.revision, "git_revision": p.head, "body": a.marker + " " + op + "."}))
 		if failed {
-			s.violation("refused own work", "%s checkpoint: %s", a.id, out)
+			s.violation("refused own work", "%s checkpoint at revision %d (stored: %d): %s", a.id, a.revision, s.w.sql("SELECT revision FROM sessions WHERE id=?", a.session), out)
 			return
 		}
 		a.last = op
@@ -510,7 +518,7 @@ func (s *stress) chaos(stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
-		case <-time.After(time.Duration(300+r.Intn(500)) * time.Millisecond):
+		case <-time.After(time.Duration(s.calm+r.Intn(s.calm*2)) * time.Millisecond):
 		}
 		h := s.hosts[r.Intn(len(s.hosts))]
 		if h.cmd == nil {
