@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+### Agents are identified by their client, not by what the model passes
+
+An independent audit of 0.1.2 found that agents sharing one MCP server process were kept apart only by the
+session ID the model chose. [docs/SESSION_ISOLATION.md](docs/SESSION_ISOLATION.md) lists the eight defects found
+with the tests that reproduce them, and [ADR 1](docs/adr/0001-agent-identity.md) explains the design.
+
+- Every session of OpenCode, Codex and Claude Code is its own agent, also over a shared server.
+- A running session can no longer be read, written or finished by another agent. `memory_search` and
+  `memory_get_recent_activity` no longer show its checkpoints, observations and notes.
+- A repeated `memory_claim_task` is confirmed only to the agent that holds the task. A claim survives a crash of
+  its agent's server.
+- After a compaction `memory_get_session` returns the agent's own last checkpoint, not the hook's remark.
+
+### You need to
+- **OpenCode 1:** run `thoth-lite hooks opencode` again and restart OpenCode. Until then calls about sessions and
+  task claims are refused.
+- **Cursor, Cline, Roo Code, Continue, Antigravity:** agents must open a session in a project before they write to
+  it. The agent protocol already told them to.
+- Restart running agents after replacing the executable. The first start adds schema 5; 0.1.2 cannot open the
+  memory afterwards, so take a backup first if you may want to go back.
+
 ## 0.1.2 (2026-12-23)
 
 ### Fixed
