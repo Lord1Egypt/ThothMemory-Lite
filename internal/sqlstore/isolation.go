@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/memory"
@@ -149,12 +150,24 @@ const sessionStatus = ",CASE WHEN finished_at IS NULL THEN 'incomplete' ELSE 'fi
 // records had the same title; those are told by their fixed first words.
 const ownCheckpoint = "(title='" + memory.CheckpointTitle + "' AND body NOT LIKE 'Client is about to compact its context at %' AND body NOT LIKE 'Client compacted its context at %' AND body NOT LIKE 'Client session ended at %')"
 
+func first(rows []memory.Row) memory.Row {
+	if len(rows) == 0 {
+		return nil
+	}
+	return rows[0]
+}
+
 func (s *Store) Session(ctx context.Context, project, session string) (memory.Row, memory.Row, error) {
 	r, e := s.rows(ctx, s.DB, "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=?", project, session)
 	if e != nil || len(r) == 0 {
 		return nil, nil, e
 	}
-	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,(SELECT c.sequence FROM checkpoints c WHERE c.record_id=records.id) DESC,created_at DESC,id LIMIT 1", project, session)
+	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE id=(SELECT record_id FROM checkpoints WHERE session_id=? AND kind<>'lifecycle' ORDER BY sequence DESC LIMIT 1)", session)
+	if e != nil || len(c) > 0 {
+		return r[0], first(c), errors.Join(e, s.structured(ctx, c))
+	}
+	// Only checkpoints from before schema 6, or only what hooks wrote.
+	c, e = s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,(SELECT c.sequence FROM checkpoints c WHERE c.record_id=records.id) DESC,created_at DESC,id LIMIT 1", project, session)
 	if e != nil || len(c) == 0 {
 		return r[0], nil, e
 	}
