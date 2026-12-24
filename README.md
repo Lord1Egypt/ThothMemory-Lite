@@ -63,7 +63,8 @@ hand off honestly. Per-client status, with evidence: [docs/CLIENT_COMPATIBILITY.
 Agents can run side by side, in different projects or in the same one. Each is bound to the project of the
 checkout it was started in and keeps its own session; a task is held by one running agent at a time. Decisions,
 issues and finished handoffs stay shared within a project. In one repository, give each agent its own
-`git worktree`: Lite warns about agents in the same checkout but cannot stop them editing the same file.
+`git worktree`. Agents that must share a checkout can lease files and directories: Lite then refuses the same lease
+to another running agent. It is an agreement between agents, not a lock on the file.
 Details and limits: [docs/SESSION_ISOLATION.md](docs/SESSION_ISOLATION.md).
 
 ## Day to day
@@ -79,6 +80,8 @@ thoth-lite backup /media/usb/memory.db   # consistent snapshot + .sha256
 thoth-lite restore FILE --confirm        # verified, staged, previous memory kept
 thoth-lite capture status|set MODE|retry
 thoth-lite permissions PRINCIPAL --projects UUID --read-only | --revoke
+thoth-lite pin PROJECT RECORD            # always first in every briefing; unpin takes it off
+thoth-lite metrics on|off|show|reset     # optional local counters, off by default
 ```
 
 ## Coming from ThothMemory UltraLite
@@ -102,6 +105,7 @@ See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md).
 | [CLIENT_COMPATIBILITY](docs/CLIENT_COMPATIBILITY.md) | nine clients, evidence per client, OpenCode 1.x/2.x |
 | [AUTOMATIC_MEMORY](docs/AUTOMATIC_MEMORY.md) | protocol, lifecycle capture, project resolution, handoffs |
 | [SESSION_ISOLATION](docs/SESSION_ISOLATION.md) | how concurrent agents are kept apart, causes fixed, limits |
+| [Decisions](docs/adr) | why identity, checkpoints, leases, relations, priorities and metrics work as they do |
 | [DISASTER_RECOVERY](docs/DISASTER_RECOVERY.md) | local backup, restore, new-machine recovery |
 | [SECURITY](docs/SECURITY.md) | model, controls, findings fixed |
 | [PERFORMANCE](docs/PERFORMANCE.md) | measured numbers vs UltraLite |

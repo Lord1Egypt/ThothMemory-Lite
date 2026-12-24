@@ -2,7 +2,7 @@
 
 ThothMemory Lite keeps engineering context in two complementary ways:
 
-1. **Agent-written memory (all clients).** The agent protocol (`THOTH_LITE_AGENT_PROTOCOL.md`, v3), installed
+1. **Agent-written memory (all clients).** The agent protocol (`THOTH_LITE_AGENT_PROTOCOL.md`, v4), installed
    by `thoth-lite instructions` in every client's instruction file, requires the agent to resolve the
    project, start or resume a session, and **write to memory after every step that changes the state of the
    work**: requests, ideas, decisions, failures, findings, test runs, commits/CI and task changes. It must

@@ -15,13 +15,30 @@ with the tests that reproduce them, and [ADR 1](docs/adr/0001-agent-identity.md)
   its agent's server.
 - After a compaction `memory_get_session` returns the agent's own last checkpoint, not the hook's remark.
 
+### Added
+- **Structured checkpoints.** `memory_checkpoint_session` and `memory_finish_session` take `next_action`, `blockers`,
+  `task_ids` and `evidence_ids`. Checkpoints are counted per session, so the latest one no longer depends on the
+  clock. Older checkpoints are returned as `legacy`.
+- **Resource leases.** `memory_acquire_lease` and `memory_release_lease` for files, directories and named resources.
+  They are agreements between agents and do not lock files on disk.
+- **Relations.** `memory_link_records`: supports, contradicts, depends_on, resolves, validates. A resolved issue
+  leaves the briefing; a search by `exact_id` returns related records.
+- **Tags** from a fixed list on records, `tag` in `memory_search`, and `thoth-lite pin` for what the owner wants at the
+  top of every briefing.
+- **`max_bytes`** for `memory_get_project_context`; the answer says what was left out.
+- **`thoth-lite metrics`**: optional local counters of tool calls. Off by default.
+- Portable export format 2 for projects that use these. Projects that do not are still exported as format 1.
+
+[docs/adr](docs/adr) has the reasons and the limits of each.
+
 ### You need to
 - **OpenCode 1:** run `thoth-lite hooks opencode` again and restart OpenCode. Until then calls about sessions and
   task claims are refused.
 - **Cursor, Cline, Roo Code, Continue, Antigravity:** agents must open a session in a project before they write to
   it. The agent protocol already told them to.
-- Restart running agents after replacing the executable. The first start adds schema 5; 0.1.2 cannot open the
+- Restart running agents after replacing the executable. The first start adds schemas 5 to 9; 0.1.2 cannot open the
   memory afterwards, so take a backup first if you may want to go back.
+- Optional: run `thoth-lite instructions` again for the agent protocol v4, which explains leases and relations.
 
 ## 0.1.2 (2026-12-23)
 

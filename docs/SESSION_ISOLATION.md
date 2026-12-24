@@ -93,8 +93,9 @@ the default, edit the server's arguments in the client's configuration:
 - This is coordination between agents of one user, not a security boundary. It holds against confused agents and
   against models that were talked into misbehaving, because neither can change what the client program reports.
   A process of the same user can read the credential files and the database.
-- Lite cannot stop two agents from editing the same file. It gives a task to one agent at a time and warns an
-  agent that another one is running in the same checkout. Use one `git worktree` per agent.
+- Lite cannot stop two agents from editing the same file. It gives a task or a [resource lease](adr/0003-resource-leases.md)
+  to one agent at a time and warns an agent that another one is running in the same checkout, but it does not lock
+  files. Use one `git worktree` per agent.
 - A server that Codex shares between threads tells them apart only as long as Codex sends its session ID with
   each call. If a version stops doing so, they become one agent, as in 0.1.2. OpenCode calls are refused instead.
 - Subagents that a client runs inside one session are that session. Lite cannot tell them apart.
@@ -112,8 +113,8 @@ the default, edit the server's arguments in the client's configuration:
 |---|---|
 | P0 agent instances | Done in 0.1.0 per server process, since 0.2.0 per client session |
 | P0 session binding | Done in 0.1.0 per server process, since 0.2.0 per client session |
-| P1 structured checkpoints | Partly: `memory_get_session` returns a session's own latest checkpoint. No separate table |
-| P1 resource claims | Partly: task claims have one running holder. No file or path leases |
-| P1 memory relations | Not done: not needed to stop the interference |
-| P2 tags and importance | Not done |
-| P2 retrieval metrics | Not done |
+| P1 structured checkpoints | Done in 0.2.0: [ADR 2](adr/0002-structured-checkpoints.md) |
+| P1 resource claims | Done in 0.2.0, cooperative: [ADR 3](adr/0003-resource-leases.md) |
+| P1 memory relations | Done in 0.2.0: [ADR 4](adr/0004-relations.md) |
+| P2 tags and importance | Done in 0.2.0 as fixed tags and owner pins, without a score: [ADR 5](adr/0005-priority.md) |
+| P2 retrieval metrics | Done in 0.2.0, off by default: [ADR 6](adr/0006-local-metrics.md). They count bytes, not tokens |
