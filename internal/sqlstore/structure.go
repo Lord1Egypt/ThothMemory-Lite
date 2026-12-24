@@ -17,13 +17,27 @@ func notSuperseded(r string) string {
 // unresolved is true for records nothing current claims to have resolved.
 const unresolved = "(r.kind<>'issue' OR NOT EXISTS(SELECT 1 FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.to_record_id=r.id AND m.relation='resolves' AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=f.id)))"
 
-// currentWork selects the decisions and issues of a briefing from the latest
-// 40, newest first. Up to three that their author tagged critical come first
-// even if eight others are newer; more would let one agent fill the briefing.
-var currentWork = "WITH recent AS (SELECT r.id,r.created_at,EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=r.id AND t.tag='critical') AS critical FROM records r" +
-	" WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 40)," +
-	"ranked AS (SELECT id,critical AND ROW_NUMBER() OVER (PARTITION BY critical ORDER BY created_at DESC,id)<=3 AS leads FROM recent)" +
-	" SELECT " + prefixed("r", memory.RecordColumns) + " FROM ranked k JOIN records r ON r.id=k.id ORDER BY k.leads DESC,r.created_at DESC,r.id LIMIT 8"
+// currentWork selects decisions and issues that still hold, newest first.
+var currentWork = "SELECT " + prefixed("r", memory.RecordColumns) + " FROM records r WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 8"
+
+// criticalWork selects those tagged critical by their author, if they are among
+// the project's latest 40. More than three would let one agent fill the briefing.
+var criticalWork = "SELECT " + prefixed("r", memory.RecordColumns) + " FROM record_tags t JOIN records r ON r.id=t.record_id WHERE t.project_id=? AND t.tag='critical' AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved +
+	" AND r.created_at>=COALESCE((SELECT created_at FROM records WHERE project_id=? AND kind IN ('decision','issue') ORDER BY created_at DESC LIMIT 1 OFFSET 39),'') ORDER BY r.created_at DESC,r.id LIMIT 3"
+
+// lead puts the rows of first before those of rest that it does not hold.
+func lead(first, rest []memory.Row, limit int) []memory.Row {
+	if len(first) == 0 {
+		return rest
+	}
+	_, have := ids(first)
+	for _, r := range rest {
+		if len(first) < limit && have[text(r["id"])] == nil {
+			first = append(first, r)
+		}
+	}
+	return first
+}
 
 func (t tx) InsertCheckpoint(ctx context.Context, c memory.CheckpointInput) (int64, error) {
 	var n int64
@@ -152,7 +166,7 @@ func (s *Store) structured(ctx context.Context, rows []memory.Row) error {
 		return nil
 	}
 	list, by := ids(rows)
-	found, e := s.rows(ctx, s.DB, "SELECT record_id,sequence,kind,next_action,blockers,"+
+	found, e := s.rows(ctx, s.q(), "SELECT record_id,sequence,kind,next_action,blockers,"+
 		"(SELECT json_group_array(task_id) FROM checkpoint_tasks t WHERE t.record_id=c.record_id) AS task_ids,"+
 		"(SELECT json_group_array(evidence_id) FROM checkpoint_evidence v WHERE v.record_id=c.record_id) AS evidence_ids"+
 		" FROM checkpoints c WHERE record_id IN ("+in(len(list))+")", anyArgs(list)...)
@@ -187,7 +201,7 @@ func (s *Store) annotate(ctx context.Context, project string, hide []string, row
 		return nil
 	}
 	list, by := ids(rows)
-	tags, e := s.rows(ctx, s.DB, "SELECT record_id,tag FROM record_tags WHERE record_id IN ("+in(len(list))+") ORDER BY tag", anyArgs(list)...)
+	tags, e := s.rows(ctx, s.q(), "SELECT record_id,tag FROM record_tags WHERE record_id IN ("+in(len(list))+") ORDER BY tag", anyArgs(list)...)
 	if e != nil {
 		return e
 	}
@@ -198,7 +212,7 @@ func (s *Store) annotate(ctx context.Context, project string, hide []string, row
 		}
 	}
 	hidden, args := withoutNotesOf(hide, "f.", "f.kind")
-	flags, e := s.rows(ctx, s.DB, "SELECT DISTINCT m.to_record_id AS id,m.relation FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.project_id=? AND m.relation IN ('contradicts','resolves') AND m.to_record_id IN ("+in(len(list))+") AND "+notSuperseded("f")+hidden, append(append([]any{project}, anyArgs(list)...), args...)...)
+	flags, e := s.rows(ctx, s.q(), "SELECT DISTINCT m.to_record_id AS id,m.relation FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.project_id=? AND m.relation IN ('contradicts','resolves') AND m.to_record_id IN ("+in(len(list))+") AND "+notSuperseded("f")+hidden, append(append([]any{project}, anyArgs(list)...), args...)...)
 	if e != nil {
 		return e
 	}
@@ -223,7 +237,7 @@ func (s *Store) Edges(ctx context.Context, project string, list, hide []string) 
 	args = append(append(append(args, anyArgs(list)...), anyArgs(list)...), anyArgs(list)...)
 	args = append(append(append(args, fa...), ga...), project)
 	args = append(append(append(append(args, anyArgs(list)...), anyArgs(list)...), fa...), ga...)
-	r, e := s.rows(ctx, s.DB, "SELECT m.relation AS relation,COALESCE(m.from_record_id,m.from_evidence_id) AS from_id,m.to_record_id AS to_id,m.created_at AS created_at FROM memory_relations m JOIN records g ON g.id=m.to_record_id LEFT JOIN records f ON f.id=m.from_record_id"+
+	r, e := s.rows(ctx, s.q(), "SELECT m.relation AS relation,COALESCE(m.from_record_id,m.from_evidence_id) AS from_id,m.to_record_id AS to_id,m.created_at AS created_at FROM memory_relations m JOIN records g ON g.id=m.to_record_id LEFT JOIN records f ON f.id=m.from_record_id"+
 		" WHERE m.project_id=? AND (m.to_record_id "+at+" OR m.from_record_id "+at+" OR m.from_evidence_id "+at+")"+f+g+
 		" UNION ALL SELECT 'supersedes',f.id,g.id,f.created_at FROM records f JOIN records g ON g.id=f.supersedes WHERE f.project_id=? AND (f.id "+at+" OR g.id "+at+")"+f+g+
 		" ORDER BY created_at DESC,from_id,to_id,relation LIMIT 200", args...)
@@ -239,7 +253,7 @@ func (s *Store) Edges(ctx context.Context, project string, list, hide []string) 
 
 func (s *Store) Titles(ctx context.Context, project string, list []string) ([]memory.Row, error) {
 	args := append(append(append([]any{project}, anyArgs(list)...), project), anyArgs(list)...)
-	return s.rows(ctx, s.DB, "SELECT r.id,r.kind,SUBSTR(r.title,1,200) AS title,EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) AS superseded FROM records r WHERE r.project_id=? AND r.id IN ("+in(len(list))+")"+
+	return s.rows(ctx, s.q(), "SELECT r.id,r.kind,SUBSTR(r.title,1,200) AS title,EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) AS superseded FROM records r WHERE r.project_id=? AND r.id IN ("+in(len(list))+")"+
 		" UNION ALL SELECT id,'evidence',outcome||': '||SUBSTR(locator,1,200),0 FROM evidence WHERE project_id=? AND id IN ("+in(len(list))+")", args...)
 }
 
@@ -319,7 +333,7 @@ func (s *Store) Metrics(ctx context.Context, since string) ([]memory.Row, error)
 	for i, n := range names {
 		names[i] = "SUM(" + n + ") AS " + n
 	}
-	return s.rows(ctx, s.DB, "SELECT tool,"+strings.Join(names, ",")+" FROM retrieval_metrics WHERE day>=? GROUP BY tool ORDER BY SUM(bytes) DESC,tool", since)
+	return s.rows(ctx, s.q(), "SELECT tool,"+strings.Join(names, ",")+" FROM retrieval_metrics WHERE day>=? GROUP BY tool ORDER BY SUM(bytes) DESC,tool", since)
 }
 
 func (s *Store) ResetMetrics(ctx context.Context) error {

@@ -66,7 +66,7 @@ func linkRecords(ctx context.Context, tx Tx, p Principal, a Input) (Row, error) 
 
 // related walks from one record along its relations and supersessions, breadth
 // first, visiting every record once and at most relatedNodes of them.
-func related(ctx context.Context, b Backend, project, id string, hide []string) ([]Row, error) {
+func related(ctx context.Context, b Reader, project, id string, hide []string) ([]Row, error) {
 	seen := map[string]bool{id: true}
 	level := []string{id}
 	out := []Row{}

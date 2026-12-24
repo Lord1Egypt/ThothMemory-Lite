@@ -26,12 +26,12 @@ func projectFilter(all bool, ids []string) (string, []any) {
 
 func (s *Store) ListProjects(ctx context.Context, all bool, ids []string, limit, offset int) ([]memory.Row, error) {
 	where, args := projectFilter(all, ids)
-	return s.rows(ctx, s.DB, "SELECT "+memory.ProjectColumns+" FROM projects WHERE "+where+" ORDER BY "+s.D.NameCollation+",id LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	return s.rows(ctx, s.q(), "SELECT "+memory.ProjectColumns+" FROM projects WHERE "+where+" ORDER BY "+s.D.NameCollation+",id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 }
 
 // ResolveProject finds a project by canonical repository, then by alias.
 func (s *Store) ResolveProject(ctx context.Context, identity string) (memory.Row, error) {
-	rows, e := s.rows(ctx, s.DB, "SELECT "+memory.ProjectColumns+",'repository' AS matched_by FROM projects WHERE repository=?"+
+	rows, e := s.rows(ctx, s.q(), "SELECT "+memory.ProjectColumns+",'repository' AS matched_by FROM projects WHERE repository=?"+
 		" UNION ALL SELECT "+prefixed("p", memory.ProjectColumns)+",'alias' AS matched_by FROM project_aliases a JOIN projects p ON p.id=a.project_id WHERE a.identity=? LIMIT 1", identity, identity)
 	if e != nil || len(rows) == 0 {
 		return nil, e
@@ -57,7 +57,7 @@ func (s *Store) CreateProject(ctx context.Context, name, repo string) (memory.Ro
 }
 
 func (s *Store) Tasks(ctx context.Context, project, task, state string, limit, offset int) ([]memory.Row, error) {
-	return s.rows(ctx, s.DB, "SELECT "+memory.TaskColumns+" FROM tasks WHERE project_id=? AND (?='' OR id=?) AND (?='' OR state=?) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?", project, task, task, state, state, limit, offset)
+	return s.rows(ctx, s.q(), "SELECT "+memory.TaskColumns+" FROM tasks WHERE project_id=? AND (?='' OR id=?) AND (?='' OR state=?) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?", project, task, task, state, state, limit, offset)
 }
 
 func (s *Store) Activity(ctx context.Context, project, task string, hide []string, limit, offset int) ([]memory.Row, error) {
@@ -67,7 +67,7 @@ func (s *Store) Activity(ctx context.Context, project, task string, hide []strin
 func (s *Store) events(ctx context.Context, project, task, kind string, hide []string, limit, offset int) ([]memory.Row, error) {
 	hidden, args := withoutNotesOf(hide, "", "kind")
 	args = append(append([]any{project, task, task, kind, kind}, args...), limit, offset)
-	return s.rows(ctx, s.DB, "SELECT "+memory.EventColumns+" FROM events WHERE project_id=? AND (?='' OR task_id=?) AND (?='' OR kind=?)"+hidden+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?", args...)
+	return s.rows(ctx, s.q(), "SELECT "+memory.EventColumns+" FROM events WHERE project_id=? AND (?='' OR task_id=?) AND (?='' OR kind=?)"+hidden+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?", args...)
 }
 
 // withoutNotesOf leaves out what the sessions in hide wrote for themselves:
@@ -82,7 +82,7 @@ func withoutNotesOf(hide []string, prefix, kind string) (string, []any) {
 }
 
 func (s *Store) LatestHandoff(ctx context.Context, project string) ([]memory.Row, error) {
-	r, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND kind='handoff' ORDER BY created_at DESC,id LIMIT 1", project)
+	r, e := s.rows(ctx, s.q(), "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND kind='handoff' ORDER BY created_at DESC,id LIMIT 1", project)
 	if e != nil {
 		return nil, e
 	}
@@ -140,7 +140,7 @@ func (s *Store) Search(ctx context.Context, project string, q memory.SearchQuery
 		args = append(args, a...)
 	}
 	args = append(args, q.Limit, q.Offset)
-	out, e := s.rows(ctx, s.DB, "SELECT "+prefixed("u", memory.RecordColumns)+",EXISTS(SELECT 1 FROM records n WHERE n.supersedes=u.id) AS superseded,CASE WHEN ?='' THEN NULL ELSE u.git_revision<>? END AS stale,"+rank+" AS `rank` FROM ("+union+") u WHERE "+strings.Join(where, " AND ")+" ORDER BY `rank` DESC,u.created_at DESC,u.id LIMIT ? OFFSET ?", args...)
+	out, e := s.rows(ctx, s.q(), "SELECT "+prefixed("u", memory.RecordColumns)+",EXISTS(SELECT 1 FROM records n WHERE n.supersedes=u.id) AS superseded,CASE WHEN ?='' THEN NULL ELSE u.git_revision<>? END AS stale,"+rank+" AS `rank` FROM ("+union+") u WHERE "+strings.Join(where, " AND ")+" ORDER BY `rank` DESC,u.created_at DESC,u.id LIMIT ? OFFSET ?", args...)
 	for _, r := range out {
 		r["provenance"] = memory.Row{"principal": r["principal_id"], "agent": r["agent_id"], "evidence_id": r["evidence_id"], "trust": "reported"}
 	}
@@ -174,12 +174,17 @@ func (s *Store) Context(ctx context.Context, project string, hide []string) (map
 	}
 	out := map[string][]memory.Row{}
 	for _, name := range memory.ContextSections {
-		v, e := s.rows(ctx, s.DB, queries[name], append([]any{project}, args[name]...)...)
+		v, e := s.rows(ctx, s.q(), queries[name], append([]any{project}, args[name]...)...)
 		if e != nil {
 			return nil, e
 		}
 		out[name] = v
 	}
+	critical, e := s.rows(ctx, s.q(), criticalWork, project, project)
+	if e != nil {
+		return nil, e
+	}
+	out["decisions_and_issues"] = lead(critical, out["decisions_and_issues"], 8)
 	if e := s.annotate(ctx, project, hide, slices.Concat(out["pinned"], out["decisions_and_issues"], out["ideas_and_notes"])); e != nil {
 		return nil, e
 	}
@@ -193,7 +198,7 @@ func (s *Store) Overview(ctx context.Context, all bool, ids []string) ([]memory.
 	latest := func(table, cond, order string) string {
 		return "(SELECT x.id FROM " + table + " x WHERE x.project_id=p.id" + cond + " ORDER BY x." + order + " DESC,x.id DESC LIMIT 1)"
 	}
-	out, e := s.rows(ctx, s.DB, "SELECT "+prefixed("p", memory.ProjectColumns)+
+	out, e := s.rows(ctx, s.q(), "SELECT "+prefixed("p", memory.ProjectColumns)+
 		",(SELECT MAX(x.created_at) FROM events x WHERE x.project_id=p.id) AS last_activity_at"+
 		","+latest("events", " AND x.git_revision<>''", "created_at")+" AS observed_ref"+
 		","+latest("sessions", "", "started_at")+" AS session_ref"+
@@ -229,7 +234,7 @@ func (s *Store) Overview(ctx context.Context, all bool, ids []string) ([]memory.
 		"evidence_ref":   "SELECT e.id,e.created_at,e.git_revision,e.source_kind,e.outcome,EXISTS(SELECT 1 FROM attestations x WHERE x.evidence_id=e.id) AS owner_attested FROM evidence e WHERE e.id IN (%s)",
 	}
 	for k, list := range refs {
-		found, e := s.rows(ctx, s.DB, strings.Replace(lookups[k], "%s", in(len(list)), 1), anyArgs(list)...)
+		found, e := s.rows(ctx, s.q(), strings.Replace(lookups[k], "%s", in(len(list)), 1), anyArgs(list)...)
 		if e != nil {
 			return nil, e
 		}
@@ -240,7 +245,7 @@ func (s *Store) Overview(ctx context.Context, all bool, ids []string) ([]memory.
 			}
 		}
 	}
-	counts, e := s.rows(ctx, s.DB, "SELECT project_id,state,COUNT(*) AS n FROM tasks WHERE project_id IN ("+in(len(projects))+") GROUP BY project_id,state", anyArgs(projects)...)
+	counts, e := s.rows(ctx, s.q(), "SELECT project_id,state,COUNT(*) AS n FROM tasks WHERE project_id IN ("+in(len(projects))+") GROUP BY project_id,state", anyArgs(projects)...)
 	if e != nil {
 		return nil, e
 	}
@@ -275,15 +280,15 @@ func (s *Store) Overview(ctx context.Context, all bool, ids []string) ([]memory.
 func (s *Store) Explore(ctx context.Context, project string, q memory.ExploreQuery) ([]memory.Row, error) {
 	switch q.View {
 	case "sessions":
-		return s.rows(ctx, s.DB, "SELECT "+prefixed("s", memory.SessionColumns)+",CASE WHEN s.finished_at IS NULL THEN 'incomplete' ELSE 'finished' END AS status"+
+		return s.rows(ctx, s.q(), "SELECT "+prefixed("s", memory.SessionColumns)+",CASE WHEN s.finished_at IS NULL THEN 'incomplete' ELSE 'finished' END AS status"+
 			",(SELECT COUNT(*) FROM records r WHERE r.project_id=s.project_id AND r.session_id=s.id) AS checkpoints"+
 			",(SELECT MAX(r.created_at) FROM records r WHERE r.project_id=s.project_id AND r.session_id=s.id) AS last_checkpoint_at"+
 			" FROM sessions s WHERE s.project_id=? AND (?='' OR (?='incomplete')=(s.finished_at IS NULL)) ORDER BY s.started_at DESC,s.id LIMIT ? OFFSET ?", project, q.Kind, q.Kind, q.Limit, q.Offset)
 	case "records":
-		return s.rows(ctx, s.DB, "SELECT "+prefixed("r", memory.RecordColumns)+",(SELECT n.id FROM records n WHERE n.supersedes=r.id) AS superseded_by,EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) AS superseded"+
+		return s.rows(ctx, s.q(), "SELECT "+prefixed("r", memory.RecordColumns)+",(SELECT n.id FROM records n WHERE n.supersedes=r.id) AS superseded_by,EXISTS(SELECT 1 FROM records n WHERE n.supersedes=r.id) AS superseded"+
 			" FROM records r WHERE r.project_id=? AND (?='' OR r.kind=?) AND (?='' OR r.task_id=?) ORDER BY r.created_at DESC,r.id LIMIT ? OFFSET ?", project, q.Kind, q.Kind, q.TaskID, q.TaskID, q.Limit, q.Offset)
 	case "evidence":
-		out, e := s.rows(ctx, s.DB, "SELECT "+prefixed("e", memory.EvidenceColumns)+",a.id IS NOT NULL AS owner_attested,a.id AS a_id,a.principal_id AS a_principal_id,a.statement AS a_statement,a.created_at AS a_created_at"+
+		out, e := s.rows(ctx, s.q(), "SELECT "+prefixed("e", memory.EvidenceColumns)+",a.id IS NOT NULL AS owner_attested,a.id AS a_id,a.principal_id AS a_principal_id,a.statement AS a_statement,a.created_at AS a_created_at"+
 			" FROM evidence e LEFT JOIN attestations a ON a.evidence_id=e.id WHERE e.project_id=? AND (?='' OR e.task_id=?)"+
 			" AND (?='' OR (?='attested' AND a.id IS NOT NULL) OR (?='awaiting_attestation' AND "+awaitingAttestation+")) ORDER BY e.created_at DESC,e.id LIMIT ? OFFSET ?", project, q.TaskID, q.TaskID, q.Kind, q.Kind, q.Kind, q.Limit, q.Offset)
 		for _, r := range out {
@@ -300,7 +305,7 @@ func (s *Store) Explore(ctx context.Context, project string, q memory.ExploreQue
 	case "events":
 		return s.events(ctx, project, q.TaskID, q.Kind, nil, q.Limit, q.Offset)
 	case "imports":
-		return s.rows(ctx, s.DB, "SELECT "+memory.ImportColumns+" FROM imports WHERE project_id=? ORDER BY imported_at DESC,id LIMIT ? OFFSET ?", project, q.Limit, q.Offset)
+		return s.rows(ctx, s.q(), "SELECT "+memory.ImportColumns+" FROM imports WHERE project_id=? ORDER BY imported_at DESC,id LIMIT ? OFFSET ?", project, q.Limit, q.Offset)
 	case "task":
 		sections := []struct{ name, sql string }{
 			{"task", "SELECT " + memory.TaskColumns + " FROM tasks WHERE project_id=? AND id=?"},
@@ -311,7 +316,7 @@ func (s *Store) Explore(ctx context.Context, project string, q memory.ExploreQue
 		}
 		out := []memory.Row{}
 		for _, sec := range sections {
-			v, e := s.rows(ctx, s.DB, sec.sql, project, q.TaskID)
+			v, e := s.rows(ctx, s.q(), sec.sql, project, q.TaskID)
 			if e != nil {
 				return nil, e
 			}
