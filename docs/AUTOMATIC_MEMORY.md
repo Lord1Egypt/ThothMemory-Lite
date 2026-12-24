@@ -31,6 +31,13 @@ passed by the OpenCode plugin. The first event fixes the session's checkout and 
 even if the agent changes directory. Two windows of one client therefore have two memory sessions, and a client
 that is resumed or compacted gets its own back. The identifier is stored only as a hash.
 
+The MCP server recognizes the same client session from what the client program adds to each call or to the
+server's environment, so tool calls and hooks meet in one memory session without the model's help. For OpenCode 1.x
+the plugin adds a signed identifier to each call to a `memory_*` tool; the model neither supplies nor needs it.
+
+What a hook writes ("Client lifecycle") never replaces the agent's own latest checkpoint: after a compaction the
+agent is given what it wrote itself.
+
 ## How a checkout finds its project
 
 At a session's first event, capture resolves the project from Git, never from the folder name:

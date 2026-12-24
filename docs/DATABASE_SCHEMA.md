@@ -10,6 +10,7 @@ One SQLite file (`memory.db`) in the data directory. Migrations are embedded in 
 | `002_project_aliases.sql` | `project_aliases` and identity-uniqueness triggers |
 | `003_client_integrations.sql` | `client_integrations` |
 | `004_session_isolation.sql` | `agent_instances`, `session_bindings`, `task_claim_holders`, and a trigger that keeps a session in its project |
+| `005_native_sessions.sql` | `session_bindings.client_process` and an index for finding a client session's open session |
 
 ## Connection settings
 
@@ -55,8 +56,8 @@ backup is restored. After 30 days, rows of finished sessions, claims and agents 
 
 | Table | Key | Holds |
 |---|---|---|
-| `agent_instances` | `id` (one per MCP server process) | credential, self-reported client name, bound project, checkout, `last_seen_at`, `ended_at` |
-| `session_bindings` | `session_id` | the owning `instance_id`, `native_key` (hash of the client's own session ID, from hooks), checkout, `last_seen_at`, `released_at` |
+| `agent_instances` | `id` (one per client session on an MCP server process) | credential, self-reported client name, bound project, checkout, `last_seen_at`, `ended_at` |
+| `session_bindings` | `session_id` | the owning `instance_id`, `native_key` (hash of the client's own session ID), `client_process` (hash that identifies the running client program), checkout, `last_seen_at`, `released_at` |
 | `task_claim_holders` | `task_id` | the `instance_id` and session holding the claim that `tasks.claimed_by` records per credential |
 
 A process is written to `agent_instances` with its first write, not when it starts, so read-only use writes
