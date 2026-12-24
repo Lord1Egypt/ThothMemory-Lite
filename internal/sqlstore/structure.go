@@ -17,13 +17,27 @@ func notSuperseded(r string) string {
 // unresolved is true for records nothing current claims to have resolved.
 const unresolved = "(r.kind<>'issue' OR NOT EXISTS(SELECT 1 FROM memory_relations m LEFT JOIN records f ON f.id=m.from_record_id WHERE m.to_record_id=r.id AND m.relation='resolves' AND NOT EXISTS(SELECT 1 FROM records n WHERE n.supersedes=f.id)))"
 
-// currentWork selects the decisions and issues of a briefing from the latest
-// 40, newest first. Up to three that their author tagged critical come first
-// even if eight others are newer; more would let one agent fill the briefing.
-var currentWork = "WITH recent AS (SELECT r.id,r.created_at,EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=r.id AND t.tag='critical') AS critical FROM records r" +
-	" WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 40)," +
-	"ranked AS (SELECT id,critical AND ROW_NUMBER() OVER (PARTITION BY critical ORDER BY created_at DESC,id)<=3 AS leads FROM recent)" +
-	" SELECT " + prefixed("r", memory.RecordColumns) + " FROM ranked k JOIN records r ON r.id=k.id ORDER BY k.leads DESC,r.created_at DESC,r.id LIMIT 8"
+// currentWork selects decisions and issues that still hold, newest first.
+var currentWork = "SELECT " + prefixed("r", memory.RecordColumns) + " FROM records r WHERE r.project_id=? AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved + " ORDER BY r.created_at DESC,r.id LIMIT 8"
+
+// criticalWork selects those tagged critical by their author, if they are among
+// the project's latest 40. More than three would let one agent fill the briefing.
+var criticalWork = "SELECT " + prefixed("r", memory.RecordColumns) + " FROM record_tags t JOIN records r ON r.id=t.record_id WHERE t.project_id=? AND t.tag='critical' AND r.kind IN ('decision','issue') AND " + notSuperseded("r") + " AND " + unresolved +
+	" AND r.created_at>=COALESCE((SELECT created_at FROM records WHERE project_id=? AND kind IN ('decision','issue') ORDER BY created_at DESC LIMIT 1 OFFSET 39),'') ORDER BY r.created_at DESC,r.id LIMIT 3"
+
+// lead puts the rows of first before those of rest that it does not hold.
+func lead(first, rest []memory.Row, limit int) []memory.Row {
+	if len(first) == 0 {
+		return rest
+	}
+	_, have := ids(first)
+	for _, r := range rest {
+		if len(first) < limit && have[text(r["id"])] == nil {
+			first = append(first, r)
+		}
+	}
+	return first
+}
 
 func (t tx) InsertCheckpoint(ctx context.Context, c memory.CheckpointInput) (int64, error) {
 	var n int64

@@ -180,6 +180,11 @@ func (s *Store) Context(ctx context.Context, project string, hide []string) (map
 		}
 		out[name] = v
 	}
+	critical, e := s.rows(ctx, s.DB, criticalWork, project, project)
+	if e != nil {
+		return nil, e
+	}
+	out["decisions_and_issues"] = lead(critical, out["decisions_and_issues"], 8)
 	if e := s.annotate(ctx, project, hide, slices.Concat(out["pinned"], out["decisions_and_issues"], out["ideas_and_notes"])); e != nil {
 		return nil, e
 	}

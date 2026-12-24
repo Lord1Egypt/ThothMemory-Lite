@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -367,18 +368,24 @@ func TestTagsPinsAndBudget(t *testing.T) {
 	brief := func(kv ...any) map[string]any {
 		return a.row("get_project_context", with(map[string]any{"project_id": p}, kv...))
 	}
-	work := brief()["decisions_and_issues"].([]any)
-	loud := 0
-	for i, r := range work {
-		if strings.HasPrefix(r.(map[string]any)["title"].(string), "Loud") {
-			loud++
-			if i > 2 {
-				t.Error("critical records are not first")
+	// current lists the briefing's decisions and issues and counts the critical ones, which come first.
+	current := func() (titles []string, loud int) {
+		for i, r := range brief()["decisions_and_issues"].([]any) {
+			titles = append(titles, r.(map[string]any)["title"].(string))
+			if strings.HasPrefix(titles[i], "Loud") {
+				loud++
+				if i > 2 {
+					t.Error("critical records are not first")
+				}
 			}
 		}
+		if len(titles) != 8 || len(slices.Compact(slices.Sorted(slices.Values(titles)))) != 8 {
+			t.Errorf("want 8 different decisions and issues, got %q", titles)
+		}
+		return titles, loud
 	}
-	if len(work) != 8 || loud != 3 {
-		t.Errorf("%d decisions and issues, %d of them critical; want 8 and 3", len(work), loud)
+	if titles, loud := current(); loud != 3 {
+		t.Errorf("want 3 critical records, got %q", titles)
 	}
 	if found := a.data("search", map[string]any{"project_id": p, "tag": "security"}).([]any); len(found) != 5 || flat(t, found[0].(map[string]any)["tags"]) != `["critical","security"]` {
 		t.Errorf("search by tag: %v", found)
@@ -410,6 +417,18 @@ func TestTagsPinsAndBudget(t *testing.T) {
 	}
 	if out := flat(t, brief()["pinned"]); out != "[]" {
 		t.Errorf("still pinned: %s", out)
+	}
+
+	// The newest critical record is listed once, and forty newer ones retire them.
+	a.record(p, "issue", "critical-9", "Loud 9", "tags", []string{"critical"})
+	if titles, loud := current(); loud != 3 || titles[0] != "Loud 9" {
+		t.Errorf("want Loud 9 first of three, got %q", titles)
+	}
+	for i := 0; i < 40; i++ {
+		a.record(p, "decision", fmt.Sprintf("newer-decision-%d", i), fmt.Sprint("Newer ", i))
+	}
+	if titles, loud := current(); loud != 0 {
+		t.Errorf("critical records outlived their forty places: %q", titles)
 	}
 }
 
