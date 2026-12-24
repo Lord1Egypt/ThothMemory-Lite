@@ -102,8 +102,9 @@ the default, edit the server's arguments in the client's configuration:
 - Lifecycle events that carry no session ID (possible with OpenCode) open no memory session.
 - An OpenCode configuration with an explicit `cwd` shares one server between directories. Lite then serves the
   project of that `cwd` and refuses to open sessions there for a session known to belong elsewhere. Remove `cwd`.
-- Process identity is read from `/proc` on Linux and Android and from `ps` on macOS. Elsewhere only the session
-  ID is used, and `/clear` in Claude Code needs a restart of the client to get its new session.
+- Process identity is read from `/proc` on Linux and Android, from `ps` on macOS and from the process list on
+  Windows. If the system refuses, only the session ID is used, and `/clear` in Claude Code needs a restart of the
+  client to get its new session.
 - Agents started with 0.1.2 or older keep its rules until they are restarted.
 - `pkg/memorycore` callers are trusted to name their own project and session.
 

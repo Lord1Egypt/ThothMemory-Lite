@@ -1,15 +1,15 @@
 package tests
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -65,12 +65,16 @@ func TestMain(m *testing.M) {
 }
 
 // runWindow is the window's process: arguments are the server's command line,
-// standard input and output its MCP connection, descriptors 3 and 4 the
-// hooks the test asks for.
+// standard input and output its MCP connection. The hooks to run come from the
+// test over the local connection that windowEnv names.
 func runWindow() int {
+	control, e := net.Dial("tcp", os.Getenv(windowEnv))
+	if e != nil {
+		return 1
+	}
 	os.Unsetenv(windowEnv)
 	go func() {
-		in, out := json.NewDecoder(bufio.NewReader(os.NewFile(3, "control"))), json.NewEncoder(os.NewFile(4, "replies"))
+		in, out := json.NewDecoder(control), json.NewEncoder(control)
 		for {
 			var h hookRun
 			if in.Decode(&h) != nil {
@@ -95,28 +99,25 @@ func (w world) window(client, dir, id string) *window {
 	w.t.Helper()
 	n := &window{w: w, dir: dir, env: append(os.Environ(), "CLAUDE_CODE_SESSION_ID="+id, "CLAUDE_PROJECT_DIR="+dir)}
 	args := []string{liteBinary(w.t), "--data", w.home, "mcp-stdio", "--token-file", filepath.Join(w.home, ".secrets", client+"_token")}
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Dir, cmd.Env = dir, n.env
-	if runtime.GOOS != "windows" { // there, clients have no command hooks and Lite no process identity
-		self, e := os.Executable()
-		if e != nil {
-			w.t.Fatal(e)
-		}
-		in, control, e1 := os.Pipe()
-		replies, out, e2 := os.Pipe()
-		if e1 != nil || e2 != nil {
-			w.t.Fatal(e1, e2)
-		}
-		cmd = exec.Command(self, args...)
-		cmd.Dir, cmd.Env, cmd.ExtraFiles = dir, append(n.env, windowEnv+"=1"), []*os.File{in, out}
-		n.control, n.replies = json.NewEncoder(control), json.NewDecoder(replies)
-		w.t.Cleanup(func() {
-			for _, f := range []io.Closer{control, replies, in, out} {
-				f.Close()
-			}
-		})
+	self, e := os.Executable()
+	if e != nil {
+		w.t.Fatal(e)
 	}
+	l, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		w.t.Fatal(e)
+	}
+	defer l.Close()
+	cmd := exec.Command(self, args...)
+	cmd.Dir, cmd.Env = dir, append(n.env, windowEnv+"="+l.Addr().String())
 	n.native = native{t: w.t, cs: w.connect(client, cmd)}
+	_ = l.(*net.TCPListener).SetDeadline(time.Now().Add(20 * time.Second))
+	control, e := l.Accept()
+	if e != nil {
+		w.t.Fatal(e)
+	}
+	w.t.Cleanup(func() { control.Close() })
+	n.control, n.replies = json.NewEncoder(control), json.NewDecoder(control)
 	return n
 }
 
@@ -141,14 +142,10 @@ func (n *window) hook(event, id string, payload map[string]any) (string, bool) {
 	}
 	stdin := mustJSON(n.t, in)
 	args := []string{liteBinary(n.t), "--data", n.w.home, "lifecycle", "claude", event}
-	if n.control == nil {
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Dir, cmd.Env, cmd.Stdin = n.dir, n.env, bytes.NewReader(stdin)
-		b, e := cmd.CombinedOutput()
-		return string(b), e != nil
+	if runtime.GOOS != "windows" {
+		// Clients run hook commands through a shell.
+		args = append([]string{"sh", "-c", `"$0" "$@"; exit $?`}, args...)
 	}
-	// Clients run hook commands through a shell.
-	args = append([]string{"sh", "-c", `"$0" "$@"; exit $?`}, args...)
 	if e := n.control.Encode(hookRun{args, n.dir, n.env, stdin}); e != nil {
 		n.t.Fatal(e)
 	}

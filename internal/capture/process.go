@@ -9,7 +9,7 @@ import (
 )
 
 // shells run hook commands for clients and are not the client themselves.
-var shells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "fish": true, "ksh": true, "ash": true, "busybox": true}
+var shells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "fish": true, "ksh": true, "ash": true, "busybox": true, "cmd": true, "powershell": true, "pwsh": true}
 
 // ClientProcess identifies the client program that started this one through
 // its parent pid: a hook runs under a shell of the client, a server directly.
@@ -21,7 +21,7 @@ func ClientProcess(ctx context.Context, pid int) string {
 		if !ok {
 			return ""
 		}
-		if !shells[strings.TrimPrefix(filepath.Base(name), "-")] {
+		if !shells[strings.TrimSuffix(strings.ToLower(strings.TrimPrefix(filepath.Base(name), "-")), ".exe")] {
 			h := sha256.Sum256([]byte("process\x00" + started))
 			return hex.EncodeToString(h[:16])
 		}
