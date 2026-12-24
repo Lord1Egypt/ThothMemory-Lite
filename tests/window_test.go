@@ -43,7 +43,25 @@ func TestMain(m *testing.M) {
 	if os.Getenv(windowEnv) != "" {
 		os.Exit(runWindow())
 	}
-	os.Exit(m.Run())
+	if !raceEnabled {
+		os.Exit(m.Run())
+	}
+	// Race reports of server and hook processes would be lost on their
+	// standard error, so they go to files, and any file is a failure.
+	dir, e := os.MkdirTemp("", "thoth-lite-race-")
+	if e != nil {
+		panic(e)
+	}
+	os.Setenv("GORACE", "log_path="+filepath.Join(dir, "race"))
+	code := m.Run()
+	reports, _ := filepath.Glob(filepath.Join(dir, "race*"))
+	for _, r := range reports {
+		b, _ := os.ReadFile(r)
+		os.Stderr.Write(b)
+		code = 1
+	}
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // runWindow is the window's process: arguments are the server's command line,

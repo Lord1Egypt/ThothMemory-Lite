@@ -261,6 +261,46 @@ func TestAuditUnverifiedClientWritesWhereItHasNoSession(t *testing.T) {
 	n.refused("a session elsewhere", "record_note", note(pb, "note-in-b"))
 }
 
+// A client that crashed and came back has its session at once; the task it was
+// working on must not stay locked by the server process that died.
+func TestClaimSurvivesACrash(t *testing.T) {
+	w := newWorld(t)
+	dir, head := w.checkout("alpha")
+	first, cmd := w.serverProcess("opencode", dir)
+	a, b := openCode(t, first, "ses_a"), openCode(t, w.server("opencode", dir), "ses_b")
+	p := w.register(first, "alpha")
+	sa, sb := a.start(p, "start-of-a", head), b.start(p, "start-of-b", head)
+	task := id(invoke(t, first, "create_task", map[string]any{"project_id": p, "operation_id": "new-task", "title": "One holder"}, false))
+	claim := map[string]any{"project_id": p, "task_id": task, "session_id": sa, "operation_id": "claim-of-a", "expected_revision": 1}
+	a.ok("claim_task", claim)
+	_ = cmd.Process.Kill()
+	gone(t, cmd)
+	a = openCode(t, w.server("opencode", dir), "ses_a")
+	a.ok("claim_task", claim) // the answer may have been lost: same operation, same result
+	b.refused("a held task", "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": sb, "operation_id": "claim-of-b", "expected_revision": 2})
+	a.ok("release_task", map[string]any{"project_id": p, "task_id": task, "session_id": sa, "operation_id": "release-of-a", "expected_revision": 2})
+	b.ok("claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": sb, "operation_id": "claim-of-b", "expected_revision": 3})
+	a.refused("a claim given up", "claim_task", claim)
+}
+
+// Agents are told to reload their session after a compaction. What they get
+// must be their own last checkpoint, not the hook's remark that a compaction
+// was about to happen, also when an older version recorded that remark.
+func TestCompactionKeepsTheAgentsCheckpoint(t *testing.T) {
+	w := newWorld(t)
+	dir, head := w.checkout("alpha")
+	n := w.window("claude", dir, "talk")
+	sess := n.begin("talk", "startup")
+	p := w.project("alpha")
+	n.ok("checkpoint_session", progress(p, sess, "real-progress", head, 1, "REAL-PROGRESS: parser half done"))
+	n.ok("checkpoint_session", progress(p, sess, "legacy-remark", head, 2, "Client is about to compact its context at 000000000000. Metadata only: as 0.1.2 wrote it."))
+	n.mustHook("checkpoint", "talk", nil)
+	n.mustHook("compacted", "talk", nil)
+	if out := n.ok("get_session", map[string]any{"project_id": p, "session_id": sess}); !strings.Contains(out, "REAL-PROGRESS") {
+		t.Fatal("the agent's checkpoint is hidden after a compaction:", out)
+	}
+}
+
 // ---- The OpenCode 1 plugin, which these versions need because their requests
 // do not name the session.
 

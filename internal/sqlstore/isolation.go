@@ -84,9 +84,13 @@ func (t tx) NativeElsewhere(ctx context.Context, project, principal, native stri
 	return t.exists(ctx, "SELECT 1 FROM session_bindings b JOIN sessions s ON s.id=b.session_id WHERE b.native_key=? AND b.project_id<>? AND s.principal_id=? AND s.finished_at IS NULL", native, project, principal)
 }
 
+// ClaimHolder follows the session a task was claimed in: when that session
+// moved to another instance (its client restarted, or its work was resumed
+// after a crash), so did the claim.
 func (t tx) ClaimHolder(ctx context.Context, project, task string) (memory.ClaimHolder, bool, error) {
-	r, e := t.s.rows(ctx, t.Tx, "SELECT h.instance_id,h.session_id,(i.ended_at IS NULL AND i.last_seen_at>=?) AS live,(s.id IS NOT NULL AND s.finished_at IS NULL) AS session_open"+
-		" FROM task_claim_holders h JOIN tasks t ON t.id=h.task_id JOIN agent_instances i ON i.id=h.instance_id AND i.principal_id=t.claimed_by LEFT JOIN sessions s ON s.id=h.session_id"+
+	r, e := t.s.rows(ctx, t.Tx, "SELECT i.id AS instance_id,h.session_id,(i.ended_at IS NULL AND i.last_seen_at>=?) AS live,s.id IS NOT NULL AS session_open"+
+		" FROM task_claim_holders h JOIN tasks t ON t.id=h.task_id LEFT JOIN sessions s ON s.id=h.session_id AND s.finished_at IS NULL LEFT JOIN session_bindings b ON b.session_id=s.id"+
+		" JOIN agent_instances i ON i.id=COALESCE(b.instance_id,h.instance_id) AND i.principal_id=t.claimed_by"+
 		" WHERE h.project_id=? AND h.task_id=? AND t.claim_expires_at>=?", t.s.cutoff(t.now), project, task, t.ts())
 	if e != nil || len(r) == 0 {
 		return memory.ClaimHolder{}, false, e
@@ -132,12 +136,16 @@ func (s *Store) SessionStates(ctx context.Context, project string) ([]memory.Ses
 const sessionStatus = ",CASE WHEN finished_at IS NULL THEN 'incomplete' ELSE 'finished' END AS status"
 
 // Session returns one session and the latest checkpoint it wrote itself.
+// ownCheckpoint is true for what an agent wrote itself. Until 0.1.2 the hooks'
+// records had the same title; those are told by their fixed first words.
+const ownCheckpoint = "(title='" + memory.CheckpointTitle + "' AND body NOT LIKE 'Client is about to compact its context at %' AND body NOT LIKE 'Client compacted its context at %' AND body NOT LIKE 'Client session ended at %')"
+
 func (s *Store) Session(ctx context.Context, project, session string) (memory.Row, memory.Row, error) {
 	r, e := s.rows(ctx, s.DB, "SELECT "+memory.SessionColumns+sessionStatus+" FROM sessions WHERE project_id=? AND id=?", project, session)
 	if e != nil || len(r) == 0 {
 		return nil, nil, e
 	}
-	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title='Session checkpoint' ORDER BY created_at DESC,id LIMIT 1", project, session)
+	c, e := s.rows(ctx, s.DB, "SELECT "+memory.RecordColumns+" FROM records WHERE project_id=? AND session_id=? AND title IN ('"+memory.CheckpointTitle+"','"+memory.LifecycleTitle+"') ORDER BY "+ownCheckpoint+" DESC,created_at DESC,id LIMIT 1", project, session)
 	if e != nil || len(c) == 0 {
 		return r[0], nil, e
 	}

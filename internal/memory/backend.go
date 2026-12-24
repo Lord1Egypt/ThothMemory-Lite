@@ -29,6 +29,13 @@ type SearchQuery struct {
 	Hide []string
 }
 
+// Titles of the records that checkpoint_session and finish_session write: by
+// an agent, and by its client's lifecycle hooks.
+const (
+	CheckpointTitle = "Session checkpoint"
+	LifecycleTitle  = "Client lifecycle"
+)
+
 // ExploreQuery selects one paginated dashboard view of a project's records.
 type ExploreQuery struct {
 	View          string // sessions, records, evidence, events, task, imports

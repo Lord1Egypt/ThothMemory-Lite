@@ -37,7 +37,12 @@ func liteBinary(t *testing.T) string {
 		if runtime.GOOS == "windows" {
 			liteBuild.path += ".exe"
 		}
-		out, e := exec.Command("go", "build", "-buildvcs=false", "-o", liteBuild.path, "../cmd/thoth-lite").CombinedOutput()
+		args := []string{"build", "-buildvcs=false", "-o", liteBuild.path}
+		if raceEnabled {
+			// The servers and hooks are where the concurrency is.
+			args = append(args, "-race")
+		}
+		out, e := exec.Command("go", append(args, "../cmd/thoth-lite")...).CombinedOutput()
 		if e != nil {
 			liteBuild.err = e
 			liteBuild.path = string(out)

@@ -369,7 +369,7 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 		}
 		if scope != nil && scope.InstanceID != "" && tool == "claim_task" {
 			// The stored answer says "claimed": only the holder may hear it.
-			if e = replayedClaim(ctx, tx, scope, a); e != nil {
+			if e = replayedClaim(ctx, tx, scope, a, takeover); e != nil {
 				return nil, e
 			}
 		}
@@ -478,7 +478,11 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 			if finish {
 				kind = "handoff"
 			}
-			_, e = tx.InsertRecord(ctx, RecordInput{Project: a.ProjectID, Session: a.SessionID, Kind: kind, Title: "Session checkpoint", Body: a.Body, Revision: a.GitRevision, Principal: p.ID, Agent: a.Agent})
+			title := CheckpointTitle
+			if scope != nil && scope.InstanceID == "" {
+				title = LifecycleTitle // a hook knows that something happened, not what the agent did
+			}
+			_, e = tx.InsertRecord(ctx, RecordInput{Project: a.ProjectID, Session: a.SessionID, Kind: kind, Title: title, Body: a.Body, Revision: a.GitRevision, Principal: p.ID, Agent: a.Agent})
 		}
 	case "release_task":
 		if a.TaskID == "" || a.ExpectedRevision < 1 {
@@ -639,13 +643,17 @@ func replayedStart(ctx context.Context, tx Tx, scope *Scope, project string, cac
 	return nil
 }
 
-func replayedClaim(ctx context.Context, tx Tx, scope *Scope, a Input) error {
+func replayedClaim(ctx context.Context, tx Tx, scope *Scope, a Input, takeover bool) error {
 	h, held, e := tx.ClaimHolder(ctx, a.ProjectID, a.TaskID)
 	if e != nil {
 		return e
 	}
 	if held && h.Instance == scope.InstanceID {
 		return scope.checkClaim(h, a)
+	}
+	if held && h.SessionOpen && h.Session == a.SessionID && !takeover {
+		// The caller's own session, whose client lost the answer in a crash.
+		return nil
 	}
 	return scopeError("this operation_id was used for a claim that is not yours, or no longer yours, so you do not hold the task. Read the task with memory_get_task; if nobody holds it, claim it again with a new, unique operation_id")
 }
