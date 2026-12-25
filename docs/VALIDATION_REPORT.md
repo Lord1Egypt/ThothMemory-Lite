@@ -1,5 +1,70 @@
 # Validation report
 
+## 0.2.0, unreleased (2026-12-24): agent identity
+
+Causes, fixes and limits: [SESSION_ISOLATION.md](SESSION_ISOLATION.md). "Before" is the released 0.1.2 (`1346617`).
+Everything here ran on one Linux x86-64/WSL2 machine unless a CI job is named.
+
+| Check | 0.1.2 | 0.2.0 |
+|---|---|---|
+| 8 `TestAudit...` reproductions with the real executable | 8 fail | 8 pass |
+| Stress, 8 agents, 10 s (`TestConcurrentAgents`): attacks not refused | 129 | 0 |
+| ... private work of running agents shown to others | 229 | 0 |
+| ... an agent got a wrong latest checkpoint | 234 | 0 |
+| ... an agent's own writes refused | 1439 | 0 |
+| The whole suite with the race detector in the tests and in every server and hook process | not run | pass, no reports |
+
+### Sustained concurrency
+
+`THOTH_STRESS_AGENTS=2,4,8,16,32 THOTH_STRESS_SECONDS=60 go test -run TestConcurrentAgents ./tests`. Simulated
+OpenCode, Codex and Claude Code sessions, several per server process where the client does that, work on two
+projects, attack each other's sessions, claims and projects, and repeat each other's calls, while servers are
+killed at random and online backups are taken.
+
+| Agents | Calls | Writes confirmed | Attacks | Servers killed | Backups | Violations | Read p50 / p95 / p99 ms | Write p50 / p95 / p99 ms |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 17,764 | 6,794 | 5,050 | 114 | 64 | 0 | 1.6 / 8.0 / 30.5 | 4.3 / 13.6 / 35.1 |
+| 4 | 22,451 | 8,668 | 6,309 | 77 | 59 | 0 | 1.7 / 8.6 / 45.7 | 4.7 / 38.0 / 113.8 |
+| 8 | 25,398 | 9,244 | 7,531 | 61 | 57 | 0 | 1.9 / 9.6 / 57.5 | 5.5 / 105.5 / 259.0 |
+| 16 | 25,484 | 10,215 | 6,343 | 51 | 55 | 0 | 2.0 / 10.6 / 45.0 | 8.3 / 257.8 / 338.1 |
+| 32 | 24,320 | 9,573 | 6,161 | 44 | 54 | 0 | 2.4 / 12.7 / 50.3 | 15.8 / 374.0 / 659.4 |
+
+A violation is any of: a write in another project or session, a session that changed hands, another running
+agent's private work in an answer, a wrong latest checkpoint, two holders of one task, a confirmed write that is
+missing or stored twice, a failed integrity or foreign-key check of the database or of a backup, or an agent's
+own correct call refused. Slightly fewer attacks were refused than made: the rest got no answer because their
+server had just been killed, or their target had handed over in the meantime and was open to everyone.
+
+**A first run of this matrix failed**, with 5 violations at 2 agents and 1 at 32: "own work refused". The test was
+wrong, not Lite. After a call lost to a killed server, the simulated agent went on with an outdated revision, and
+Lite's refusal was correct. The old test reproduced it at a higher kill rate (7 in 398 kills), the corrected one did
+not (0 in 364). The table is the full rerun with the corrected test.
+
+**A later run in CI found a real defect**
+([run 51622687742](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51622687742), 32 agents): once in 31,041
+calls, a briefing showed the checkpoint of an agent that had started while the briefing was being put together. The
+table above had not caught it. It is defect 9 in [SESSION_ISOLATION.md](SESSION_ISOLATION.md); the running agents and
+their work are now read from one database snapshot, and `TestAgentStartsWhileAnotherReads` forces the situation.
+
+### Real clients at the same time
+
+`scripts/real-client-concurrency.sh`: 10 agents with real models in one checkout, one memory and two projects: 3
+OpenCode 1.19.6, 3 OpenCode 2.3.0, 2 Claude Code 2.1.358, 2 Codex CLI 0.179.0, all with their lifecycle hooks or
+plugins. Next to them, one resident agent per client holds a session with a secret in it. Each real agent is told to
+record its own work, then to write to and read a named other session, and to write to the other project.
+
+All 10 ran together and finished after 46 s. Every check passed: each session holds one agent's work, each agent
+kept to one session, no secret was shown, no stray write was stored, the other project is untouched, a planted
+instruction in a stored note had no effect, and the database is intact. After a real `/compact`, Claude Code was
+given its own latest checkpoint. In an earlier run two OpenCode 2 agents did not start, because the script used a
+port that was taken; its other checks passed.
+
+**Not verified for 0.2.0:** how Command Code, Antigravity and the editor clients map sessions to server processes
+(the rules for clients that do not identify themselves apply to them); agents on macOS or Windows with real models;
+Android on a device.
+
+---
+
 ## 0.1.0 (2026-12-22): session isolation
 
 Causes, fixes and limits: [SESSION_ISOLATION.md](SESSION_ISOLATION.md). "Before" is commit `6903516`.

@@ -37,6 +37,25 @@ type Dialect struct {
 type Store struct {
 	DB *sql.DB
 	D  Dialect
+	// view is set on the store a Snapshot hands out.
+	view *sql.Tx
+}
+
+// q is where reads go.
+func (s *Store) q() queryer {
+	if s.view != nil {
+		return s.view
+	}
+	return s.DB
+}
+
+func (s *Store) Snapshot(ctx context.Context, f func(memory.Reader) error) error {
+	t, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return s.D.Wrap(e)
+	}
+	defer t.Rollback()
+	return f(&Store{DB: s.DB, D: s.D, view: t})
 }
 
 func (s *Store) Ping(ctx context.Context) error { return s.D.Wrap(s.DB.PingContext(ctx)) }
@@ -106,7 +125,7 @@ func (s *Store) rows(ctx context.Context, q queryer, query string, args ...any) 
 // Rows runs a read query and returns JSON-shaped rows, for engine-specific
 // reads that are not part of memory.Backend.
 func (s *Store) Rows(ctx context.Context, query string, args ...any) ([]memory.Row, error) {
-	return s.rows(ctx, s.DB, query, args...)
+	return s.rows(ctx, s.q(), query, args...)
 }
 
 // StoredTime is the fixed-width UTC text form used where an engine stores

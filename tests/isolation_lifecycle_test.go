@@ -2,9 +2,11 @@ package tests
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -143,13 +145,13 @@ func TestWorktreesShareTheProjectNotTheSession(t *testing.T) {
 	dir, head := w.checkout("alpha")
 	tree := filepath.Join(t.TempDir(), "feature")
 	w.git(dir, "worktree", "add", "-q", "-b", "feature", tree)
-	first := sessionID(t, w.mustHook("claude", "start", dir, map[string]any{"session_id": "main-tree", "cwd": dir, "source": "startup"}, "CLAUDE_PROJECT_DIR="+dir))
-	second := sessionID(t, w.mustHook("claude", "start", tree, map[string]any{"session_id": "feature-tree", "cwd": tree, "source": "startup"}, "CLAUDE_PROJECT_DIR="+tree))
+	inMain, inTree := w.window("claude", dir, "main-tree"), w.window("claude", tree, "feature-tree")
+	first, second := inMain.begin("main-tree", "startup"), inTree.begin("feature-tree", "startup")
 	if first == second || w.sql("SELECT COUNT(*) FROM projects") != 1 {
 		t.Fatal("worktrees must share one project and keep separate sessions")
 	}
 	p := w.project("alpha")
-	a, b := w.server("claude", dir), w.server("claude", tree)
+	a, b := inMain.cs, inTree.cs
 	invoke(t, b, "checkpoint_session", checkpointArgs(p, first, head, "wrong-tree", 1), true)
 	invoke(t, a, "checkpoint_session", checkpointArgs(p, first, head, "right-tree", 1), false)
 	invoke(t, b, "checkpoint_session", checkpointArgs(p, second, head, "feature-tree", 1), false)
@@ -161,7 +163,7 @@ func TestWorktreesShareTheProjectNotTheSession(t *testing.T) {
 	// An agent that enters a worktree of its own repository reports that
 	// worktree's commit, still in its own session.
 	moved := commit(t, tree, "feature.txt", "x")
-	w.mustHook("claude", "checkpoint", tree, map[string]any{"session_id": "main-tree", "cwd": tree}, "CLAUDE_PROJECT_DIR="+dir)
+	inMain.mustHook("checkpoint", "main-tree", map[string]any{"cwd": tree})
 	if w.sql("SELECT COUNT(*) FROM records WHERE session_id=? AND git_revision=?", first, moved) != 1 {
 		t.Fatal("checkpoint in a worktree not recorded at its commit")
 	}
@@ -181,16 +183,15 @@ func TestSessionsSharingOneServer(t *testing.T) {
 	}
 	p := w.project("alpha")
 	c := w.server("opencode", dir)
-	invoke(t, c, "checkpoint_session", checkpointArgs(p, one, head, "oc-checkpoint-1", 1), false)
-	invoke(t, c, "checkpoint_session", checkpointArgs(p, two, head, "oc-checkpoint-2", 1), false)
+	a, b := openCode(t, c, "oc-1"), openCode(t, c, "oc-2")
+	a.ok("checkpoint_session", checkpointArgs(p, one, head, "oc-checkpoint-1", 1))
+	b.ok("checkpoint_session", checkpointArgs(p, two, head, "oc-checkpoint-2", 1))
 	task := id(invoke(t, c, "create_task", map[string]any{"project_id": p, "operation_id": "oc-task-1", "title": "One holder"}, false))
-	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-claim-1", "expected_revision": 1}, false)
-	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-2", "expected_revision": 2}, true)
-	if msg := tryTool(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "oc-claim-3", "expected_revision": 2}); !strings.Contains(msg, "session_id") {
-		t.Fatal("an ambiguous claim was not refused:", msg)
-	}
-	invoke(t, c, "release_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-release", "expected_revision": 2}, false)
-	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-4", "expected_revision": 3}, false)
+	a.ok("claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-claim-1", "expected_revision": 1})
+	b.refused("a held task", "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-2", "expected_revision": 2})
+	b.refused("a held task", "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "oc-claim-3", "expected_revision": 2})
+	a.ok("release_task", map[string]any{"project_id": p, "task_id": task, "session_id": one, "operation_id": "oc-release", "expected_revision": 2})
+	b.ok("claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": two, "operation_id": "oc-claim-4", "expected_revision": 3})
 }
 
 func (w world) opencode(dir, event, native string) string {
@@ -266,12 +267,12 @@ func TestUpgradeFromSchema3KeepsHistoryAndOldSessions(t *testing.T) {
 	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "claim-old", "expected_revision": 1}, false)
 	c.Close()
 	// Take the file back to what 0.1.0-dev left behind.
-	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version='004_session_isolation.sql'"} {
+	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
 		w.exec(q)
 	}
 	db := filepath.Join(w.home, "memory.db")
 	before := dbDigests(t, db, append([]string{"project_aliases", "client_integrations"}, ultraliteTables...))
-	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "004_session_isolation.sql") {
+	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "005_native_sessions.sql") {
 		t.Fatal(out)
 	}
 	for table, want := range before {
@@ -338,5 +339,86 @@ func TestSessionProjectIsImmutableInTheDatabase(t *testing.T) {
 	}
 	if e := sqlite.Check(context.Background(), db); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// After an upgrade every agent that is started may find the old schema at the
+// same moment. One of them migrates; the others wait and go on.
+func TestManyProcessesMigrateAtOnce(t *testing.T) {
+	w := newWorld(t)
+	dir, head := w.checkout("alpha")
+	c := w.server("claude", dir)
+	p := w.register(c, "alpha")
+	sess := w.start(c, p, head, "start-old")
+	invoke(t, c, "checkpoint_session", checkpointArgs(p, sess, head, "checkpoint-old", 1), false)
+	c.Close()
+	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
+		w.exec(q)
+	}
+	want := w.migrationCount() + 2
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			s := w.server("claude", dir)
+			w.start(s, p, head, fmt.Sprint("start-after-", i))
+		}(i)
+	}
+	wg.Wait()
+	if n := w.migrationCount(); n < want {
+		t.Fatal("migrations missing:", n)
+	}
+	if n := w.sql("SELECT COUNT(*) FROM sessions"); n != 13 {
+		t.Fatal("sessions", n)
+	}
+	if c := integrity(w); c != "" {
+		t.Fatal(c)
+	}
+}
+
+func (w world) migrationCount() int { return w.sql("SELECT COUNT(*) FROM schema_migrations") }
+
+// A restore replaces the file under everyone's feet, so it must not start
+// while any agent has the memory open, however often it is tried.
+func TestRestoreIsRefusedWhileAgentsWork(t *testing.T) {
+	w := newWorld(t)
+	dir, head := w.checkout("alpha")
+	backup := filepath.Join(t.TempDir(), "early.db")
+	c, cmd := w.serverProcess("claude", dir)
+	p := w.register(c, "alpha")
+	sess := w.start(c, p, head, "start-0001")
+	if out, e := run(t, w.home, nil, "backup", backup); e != nil {
+		t.Fatal(out)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 6; i++ {
+			if out, e := run(t, w.home, nil, "restore", backup, "--confirm"); e == nil {
+				t.Error("restored under a running agent:", out)
+			}
+		}
+	}()
+	writes := 0
+	for working := true; working; {
+		select {
+		case <-done:
+			working = false
+		default:
+			writes++
+			invoke(t, c, "checkpoint_session", checkpointArgs(p, sess, head, fmt.Sprint("checkpoint-", writes), writes), false)
+		}
+	}
+	if n := w.sql("SELECT COUNT(*) FROM records WHERE session_id=?", sess); n != writes {
+		t.Fatalf("%d of %d acknowledged checkpoints left", n, writes)
+	}
+	c.Close()
+	gone(t, cmd)
+	if out, e := run(t, w.home, nil, "restore", backup, "--confirm"); e != nil {
+		t.Fatal(out)
+	}
+	if n := w.sql("SELECT COUNT(*) FROM records WHERE session_id=?", sess); n != 0 {
+		t.Fatal("not the backup's state")
 	}
 }

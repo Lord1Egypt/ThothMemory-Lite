@@ -144,7 +144,7 @@ func (q queue) drain(ctx context.Context, c Caller, agent string) (sent, left in
 				keep = append(keep, en)
 				continue
 			}
-			_, ce := c.As(en.Key, en.Checkout).Call(ctx, en.Tool, en.Args)
+			_, ce := c.As(en.Key, "", en.Checkout).Call(ctx, en.Tool, en.Args)
 			if ce == nil {
 				sent++
 				continue

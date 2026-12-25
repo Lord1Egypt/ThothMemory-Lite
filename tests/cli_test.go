@@ -37,7 +37,12 @@ func liteBinary(t *testing.T) string {
 		if runtime.GOOS == "windows" {
 			liteBuild.path += ".exe"
 		}
-		out, e := exec.Command("go", "build", "-buildvcs=false", "-o", liteBuild.path, "../cmd/thoth-lite").CombinedOutput()
+		args := []string{"build", "-buildvcs=false", "-o", liteBuild.path}
+		if raceEnabled {
+			// The servers and hooks are where the concurrency is.
+			args = append(args, "-race")
+		}
+		out, e := exec.Command("go", append(args, "../cmd/thoth-lite")...).CombinedOutput()
 		if e != nil {
 			liteBuild.err = e
 			liteBuild.path = string(out)
@@ -116,8 +121,8 @@ func TestLiteNativeCLIAndStdio(t *testing.T) {
 		t.Fatal("stdio discovery", e)
 	}
 	project := id(invoke(t, claude, "create_project", map[string]any{"name": "UltraLite stdio", "repository": "local:11111111-2222-4333-8444-555555555555"}, false))
-	task := id(invoke(t, claude, "create_task", map[string]any{"project_id": project, "operation_id": "ul-create-task", "title": "Headless memory", "git_revision": head}, false))
 	sess := id(invoke(t, claude, "start_session", map[string]any{"project_id": project, "operation_id": "ul-start", "agent": "claude-code", "git_revision": head}, false))
+	task := id(invoke(t, claude, "create_task", map[string]any{"project_id": project, "operation_id": "ul-create-task", "title": "Headless memory", "git_revision": head}, false))
 	invoke(t, claude, "record_decision", map[string]any{"project_id": project, "operation_id": "ul-decision", "title": "SQLite WAL", "body": "استخدام SQLite مع WAL", "git_revision": head, "session_id": sess}, false)
 	// Concurrent agents in separate processes contend for one task revision.
 	var wg sync.WaitGroup
@@ -127,10 +132,15 @@ func TestLiteNativeCLIAndStdio(t *testing.T) {
 		cs, cmd := stdioAgent(t, home, c)
 		racers = append(racers, cmd)
 		defer cs.Close()
+		racer := native{t, cs, nil}
+		if c == "opencode" {
+			racer = openCode(t, cs, "ses_race")
+		}
+		racer.start(project, "ul-start-"+c, head)
 		wg.Add(1)
 		go func(c string, cs *mcp.ClientSession) {
 			defer wg.Done()
-			r, e := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "memory_update_task", Arguments: map[string]any{"project_id": project, "task_id": task, "operation_id": "ul-race-" + c, "expected_revision": 1, "state": "implemented"}})
+			r, e := cs.CallTool(context.Background(), &mcp.CallToolParams{Meta: racer.meta, Name: "memory_update_task", Arguments: map[string]any{"project_id": project, "task_id": task, "operation_id": "ul-race-" + c, "expected_revision": 1, "state": "implemented"}})
 			results <- e == nil && !r.IsError
 		}(c, cs)
 	}

@@ -25,13 +25,38 @@ type SearchQuery struct {
 	Text, TaskID, Agent, EvidenceID, ExactID, CurrentRevision string
 	After, Before                                             *time.Time
 	Limit, Offset                                             int
+	// Hide lists sessions whose working notes are left out.
+	Hide []string
 }
+
+// Titles of the records that checkpoint_session and finish_session write: by
+// an agent, and by its client's lifecycle hooks.
+const (
+	CheckpointTitle = "Session checkpoint"
+	LifecycleTitle  = "Client lifecycle"
+)
 
 // ExploreQuery selects one paginated dashboard view of a project's records.
 type ExploreQuery struct {
 	View          string // sessions, records, evidence, events, task, imports
 	TaskID, Kind  string
 	Limit, Offset int
+}
+
+// Reader holds the reads whose answer depends on which agents are running.
+type Reader interface {
+	// SessionStates describes the runtime owners of a project's unfinished,
+	// bound sessions, most recently seen first: all that are running, and
+	// others up to 50 in total.
+	SessionStates(ctx context.Context, project string) ([]SessionState, error)
+	// Session returns one session and its latest checkpoint, or nil rows.
+	Session(ctx context.Context, project, session string) (row, checkpoint Row, err error)
+	// Context returns the sections named in ContextSections. Checkpoints and
+	// notes written in the hide sessions are left out.
+	Context(ctx context.Context, project string, hide []string) (map[string][]Row, error)
+	// Activity leaves out the working notes of the sessions in hide.
+	Activity(ctx context.Context, project, task string, hide []string, limit, offset int) ([]Row, error)
+	Search(ctx context.Context, project string, q SearchQuery) ([]Row, error)
 }
 
 // Backend persists the shared domain. Implementations must keep every query
@@ -46,17 +71,11 @@ type Backend interface {
 	// (already canonical); it returns nil when none matches.
 	ResolveProject(ctx context.Context, identity string) (Row, error)
 	Tasks(ctx context.Context, project, task, state string, limit, offset int) ([]Row, error)
-	Activity(ctx context.Context, project, task string, limit, offset int) ([]Row, error)
 	LatestHandoff(ctx context.Context, project string) ([]Row, error)
-	Search(ctx context.Context, project string, q SearchQuery) ([]Row, error)
-	// Context returns the sections named in ContextSections. Checkpoints and
-	// notes written in the hide sessions are left out.
-	Context(ctx context.Context, project string, hide []string) (map[string][]Row, error)
-	// Session returns one session and its latest checkpoint, or nil rows.
-	Session(ctx context.Context, project, session string) (row, checkpoint Row, err error)
-	// SessionStates describes the runtime owners of a project's unfinished,
-	// bound sessions, most recently seen first (at most 50).
-	SessionStates(ctx context.Context, project string) ([]SessionState, error)
+	// Snapshot runs f on the memory as it is at one moment. Who is running and
+	// what they wrote must be read together: a session that starts between two
+	// separate reads would not be recognized as someone else's.
+	Snapshot(ctx context.Context, f func(Reader) error) error
 	Overview(ctx context.Context, all bool, ids []string) ([]Row, error)
 	Explore(ctx context.Context, project string, q ExploreQuery) ([]Row, error)
 	Begin(ctx context.Context) (Tx, error)
@@ -88,9 +107,9 @@ type EventInput struct {
 }
 
 // InstanceInput identifies the running agent behind a scoped write. ID is
-// empty for lifecycle hooks, NativeKey for MCP server processes.
+// empty for lifecycle hooks; NativeKey and Process when they are not known.
 type InstanceInput struct {
-	ID, NativeKey, Principal, Client, Project, Checkout string
+	ID, NativeKey, Process, Principal, Client, Project, Checkout string
 }
 
 // Tx is one mutation transaction. Methods returning a Row return ErrConflict
@@ -109,7 +128,10 @@ type Tx interface {
 	SessionBinding(ctx context.Context, project, session string) (Binding, bool, error)
 	// BindSession makes i the runtime owner of the session, or records a sign
 	// of life when it already is. Scope decides beforehand whether it may.
-	BindSession(ctx context.Context, project, session string, i InstanceInput, clearNative bool) error
+	BindSession(ctx context.Context, project, session string, i InstanceInput, takeover bool) error
+	// NativeElsewhere reports whether the client session native has an open
+	// session in a project other than project.
+	NativeElsewhere(ctx context.Context, project, principal, native string) (bool, error)
 	// ClaimHolder returns the running holder of an unexpired claim, if known.
 	ClaimHolder(ctx context.Context, project, task string) (ClaimHolder, bool, error)
 	// SetClaimHolder replaces the holder; an empty instance removes it.

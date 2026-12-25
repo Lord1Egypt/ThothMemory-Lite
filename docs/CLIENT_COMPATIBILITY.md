@@ -53,6 +53,23 @@ Added 2026-12-23 (Linux x86-64/WSL2), 0.1.0 with newer clients:
 
 Lifecycle hooks were not installed in these runs, and Cline, Roo Code, Cursor and Continue were not run.
 
+Added 2026-12-24 (Linux x86-64/WSL2), 0.2.0 before its release. Identity is what tells apart the agents of one
+client ([ADR 1](adr/0001-agent-identity.md)):
+
+| Client | Version | Identity Lite uses | Sessions per server process | Several real agents at once |
+|---|---|---|---|---|
+| Claude Code | 2.1.358 | `CLAUDE_CODE_SESSION_ID` and the client process | one at a time | ✅ 2, with hooks, and through `/compact` |
+| Codex CLI | 0.179.0 | `_meta` of every call | can be several | ✅ 2, with hooks |
+| OpenCode 2.x | 2.3.0 | `_meta` of every call | several | ✅ 3, with the plugin |
+| OpenCode 1.x | 1.19.6 | signed by Lite's plugin; **without the plugin, sessions and claims are refused** | several | ✅ 3, with the plugin |
+| Command Code, Antigravity, Cline, Roo Code, Cursor, Continue | not run | none: one server process counts as one agent | not known | not run |
+
+- **OpenCode 1.x needs `thoth-lite hooks opencode`.** Run it again after an upgrade to 0.2.0: the plugin of an older
+  release does not sign.
+- OpenCode 1.19.6 can take minutes to start the first time any external plugin is installed, because it then
+  installs its own plugin package from npm. This is not caused by Lite.
+- Codex runs project hooks only in folders it trusts.
+
 "Unit-tested" means the adapter's install/verify/uninstall cycle runs in CI against temporary
 directories, including preserving unrelated settings, backups, idempotency, refusing to replace a different
 registration and removing only Lite's entry. It does not prove the client loads the file.

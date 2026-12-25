@@ -40,6 +40,34 @@ jobs:
           "$bin" --data "$RUNNER_TEMP/smoke" doctor
           "$bin" --data "$RUNNER_TEMP/smoke" backup "$RUNNER_TEMP/smoke-backup.db"
 
+  race:
+    name: race detector and sustained concurrency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Isolated HOME, never a real memory
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "GOPATH=$(go env GOPATH)" >> "$GITHUB_ENV"
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+      # The integration tests build the server with -race too and fail if any
+      # of its processes reports a race.
+      - name: Integration tests with instrumented servers
+        run: scripts/test-shards.sh 4 -race
+      - name: Other packages
+        run: go test -race -count=1 $(go list ./... | grep -v /tests)
+      - name: 16 and 32 agents for a minute each, servers killed at random
+        env:
+          THOTH_STRESS_AGENTS: "16,32"
+          THOTH_STRESS_SECONDS: "60"
+          THOTH_STRESS_REPORT: ${{ runner.temp }}/stress.jsonl
+        run: go test -count=1 -timeout 10m -run TestConcurrentAgents ./tests && cat "$THOTH_STRESS_REPORT"
+
   security:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
