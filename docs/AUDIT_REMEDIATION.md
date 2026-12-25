@@ -2,7 +2,7 @@
 
 What the independent audit of 0.1.2 (`1346617`) and the
 [research proposal](https://github.com/Lord1Egypt/ThothMemory-Lite/blob/research/memory-architecture-evolution/docs/research/MEMORY_ARCHITECTURE_EVOLUTION.md)
-asked for, what was done for 0.2.0, and what proves it. As of 2026-12-24, before review, merge and release.
+asked for, what was done in 0.2.0, and what proves it. As of 2026-12-25.
 
 - **Verified**: implemented, and a test or run named here shows it.
 - **Partial**: a named part is missing or not verified.
@@ -27,7 +27,8 @@ asked for, what was done for 0.2.0, and what proves it. As of 2026-12-24, before
 | CI gates (table below) | Verified, except Android | the runs of the pull requests |
 | Android ARM64 at run time | **Blocked**: no device was available. The executable is cross-built only | |
 | Agent Skill and registry metadata | Prepared and validated, not submitted | [DISTRIBUTION.md](DISTRIBUTION.md) |
-| Merge, release, publication | Waits for the owner | |
+| Release | 0.2.0, approved by the owner on 2026-12-25 | [CHANGELOG](../CHANGELOG.md) |
+| Listing in MCP or skill registries | Not submitted; waits for the owner | [DISTRIBUTION.md](DISTRIBUTION.md) |
 
 ## CI gates
 

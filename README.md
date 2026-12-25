@@ -7,7 +7,7 @@ as an MCP server and share one local memory: projects, sessions, checkpoints, ta
 evidence and handoffs. A new agent session picks up exactly where another agent, or another client, left off.
 There is no database server, no network listener, no Docker and no paid API.
 
-**Status: 0.1.2.** Successor to ThothMemory UltraLite 0.1.0 ([provenance](docs/PROVENANCE.md)).
+**Status: 0.2.0.** Successor to ThothMemory UltraLite 0.1.0 ([provenance](docs/PROVENANCE.md)).
 What is verified, and how, is in [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md).
 
 ## Install
@@ -24,12 +24,12 @@ darwin/arm64, android/arm64), check it against `SHA256SUMS`, and put `thoth-lite
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf thoth-lite-v0.1.2-linux-amd64.tar.gz
-install -m 755 thoth-lite-v0.1.2-linux-amd64/thoth-lite ~/.local/bin/
+tar -xzf thoth-lite-v0.2.0-linux-amd64.tar.gz
+install -m 755 thoth-lite-v0.2.0-linux-amd64/thoth-lite ~/.local/bin/
 ```
 
-Android builds are cross-compiled and not runtime-tested. Upgrading from 0.1.0-dev:
-[docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#from-010-dev-to-010).
+Android builds are cross-compiled and not runtime-tested. **Upgrading from
+0.1.x:** make a backup first, and see [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#from-01x-to-020).
 
 ## Connect your agents
 

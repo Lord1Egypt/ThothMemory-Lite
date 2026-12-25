@@ -402,8 +402,6 @@ func errOrNil(e error) error {
 	return e
 }
 
-// inspect runs read tools as the local owner through the same validated path
-// MCP clients use. Stored content is printed as data, never interpreted.
 func metrics(ctx context.Context, h lite.Home, args []string) error {
 	s, release, e := lite.Open(ctx, h)
 	if e != nil {
@@ -448,6 +446,8 @@ func metrics(ctx context.Context, h lite.Home, args []string) error {
 	return nil
 }
 
+// inspect runs read tools as the local owner through the same validated path
+// MCP clients use. Stored content is printed as data, never interpreted.
 func inspect(ctx context.Context, h lite.Home, cmd string, args []string) error {
 	head, args := flag(args, "--head")
 	state, args := flag(args, "--state")

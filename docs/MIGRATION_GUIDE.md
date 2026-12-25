@@ -53,6 +53,19 @@ longer be opened by 0.1.0-dev; to go back, restore the backup with the old execu
 An agent started in a repository can now only use that repository's project. If one of your agents works across
 several on purpose, see `--bind none` in [SESSION_ISOLATION.md](SESSION_ISOLATION.md).
 
+## From 0.1.x to 0.2.0
+
+```bash
+thoth-lite backup before-0.2.0.db   # 0.1.x cannot open the memory after the upgrade
+# replace the thoth-lite executable, then:
+thoth-lite doctor                   # adds schemas 5 to 9 and checks the memory
+thoth-lite hooks opencode           # only if you use OpenCode 1, in each project or with --scope user
+thoth-lite instructions             # optional, in each project: agent protocol 4 explains leases and relations
+```
+
+Restart your agents. No row of the history changes. To go back, install 0.1.2 and restore the backup; what was recorded
+after it is lost, unless you exported it with `thoth-lite export PROJECT --format 1`, which 0.1.2 can import.
+
 ## Between Lite versions
 
 Upgrading the executable upgrades the database on first open: new migrations are applied in one

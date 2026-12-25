@@ -1,6 +1,6 @@
 # Validation report
 
-## 0.2.0, unreleased (2026-12-24): agent identity
+## 0.2.0 (2026-12-24): agent identity
 
 Causes, fixes and limits: [SESSION_ISOLATION.md](SESSION_ISOLATION.md). "Before" is the released 0.1.2 (`1346617`).
 Everything here ran on one Linux x86-64/WSL2 machine unless a CI job is named.
