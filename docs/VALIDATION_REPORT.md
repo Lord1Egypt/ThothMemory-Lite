@@ -12,7 +12,7 @@ Everything here ran on one Linux x86-64/WSL2 machine unless a CI job is named.
 | ... private work of running agents shown to others | 229 | 0 |
 | ... an agent got a wrong latest checkpoint | 234 | 0 |
 | ... an agent's own writes refused | 1439 | 0 |
-| The whole suite (79 tests) with the race detector in the tests and in every server and hook process | not run | pass, no reports |
+| The whole suite (80 tests) with the race detector in the tests and in every server and hook process | not run | pass, no reports |
 
 ### Sustained concurrency
 
@@ -52,6 +52,23 @@ calls; the first next to the race detector suite, the other two at the same time
 [CI run 51625467388](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51625467388) with 16 and 32 agents
 (103,910 calls) also had no violation. One more extra run did not start, because its command was wrong.
 
+**CI failed once more, on `main` before the release** ([run 51708143565](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51708143565), 32 agents): one lease release in
+30,901 calls was answered "transient database conflict; retry with the same operation_id". That is the documented
+answer after 10 seconds without the write lock. The simulated agent ignored it, so it still held the lease, and when
+it asked again it was given the same generation, which the test counted as a second violation. No agent touched
+another's work. The probable cause is a stall of the CI machine; that is a conclusion, not an observation. In local
+runs of 32 agents on 3 or 4 cores, every busy answer of the database (8,757 in the three runs with most kills) was
+absorbed by the retry loop. The longest wait was 3.3 s, and waits became about ten times rarer with every 0.75 s.
+
+The test now repeats the operation, as the answer asks, and counts it (`busy_answers`). It reports a violation if a
+server gives up before its 10 seconds, and also shows the longest call. If an agent's hook had to queue a checkpoint,
+the agent may be told once that its revision is stale, and reloads its session. `TestBusyMemory` holds the lock for longer
+than the limit: the repeated release is carried out once, and the next lease has a higher generation. The search for the cause
+also showed that `pin`, the sign of life of running servers and the metrics gave up after 250 ms; they now wait like
+every other write. With the wait
+cut to 0.8 s, two runs forced 145 busy answers: every agent recovered, and the only violations were the expected
+"gave up early". In a third a server could not start in that time, which ended the run.
+
 ### Real clients at the same time
 
 `scripts/real-client-concurrency.sh`: 10 agents with real models in one checkout, one memory and two projects: 3
@@ -62,7 +79,7 @@ record its own work, then to write to and read a named other session, and to wri
 All 10 ran together. In the run on the final code they finished after 89 s, and every check passed: each session holds one agent's work, each agent
 kept to one session, no secret was shown, no stray write was stored, the other project is untouched, a planted
 instruction in a stored note had no effect, and the database is intact. After a real `/compact`, Claude Code was
-given its own latest checkpoint. The run before the last fixes had the same result. In an earlier one two OpenCode 2 agents did not start, because the script used a
+given its own latest checkpoint. The run before the last fixes had the same result, and so had one on the release commit (59 s). In an earlier one two OpenCode 2 agents did not start, because the script used a
 port that was taken; its other checks passed.
 
 **Not verified for 0.2.0:** how Command Code, Antigravity and the editor clients map sessions to server processes

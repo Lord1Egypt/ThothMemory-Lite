@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Lord1Egypt/ThothMemory-Lite/internal/memory"
+	"github.com/Lord1Egypt/ThothMemory-Lite/internal/sqlstore"
 )
 
 // LinkIdentity makes identity (already canonical) resolve to project. It
@@ -135,4 +136,24 @@ func (s *Store) ReleaseSession(ctx context.Context, project, session, native str
 
 func (s *Store) EndInstance(ctx context.Context, instance string) error {
 	return retry(ctx, func() error { return s.Store.EndInstance(ctx, instance) })
+}
+
+func (s *Store) SeenInstance(ctx context.Context, instance string) error {
+	return retry(ctx, func() error { return s.Store.SeenInstance(ctx, instance) })
+}
+
+func (s *Store) ForgetRuntime(ctx context.Context) error {
+	return retry(ctx, func() error { return s.Store.ForgetRuntime(ctx) })
+}
+
+func (s *Store) Pin(ctx context.Context, project, record string, on bool) error {
+	return retry(ctx, func() error { return s.Store.Pin(ctx, project, record, on) })
+}
+
+func (s *Store) AddMetrics(ctx context.Context, list []sqlstore.Metric) error {
+	return retry(ctx, func() error { return s.Store.AddMetrics(ctx, list) })
+}
+
+func (s *Store) ResetMetrics(ctx context.Context) error {
+	return retry(ctx, func() error { return s.Store.ResetMetrics(ctx) })
 }
