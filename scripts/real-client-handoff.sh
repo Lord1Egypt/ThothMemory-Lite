@@ -68,7 +68,7 @@ codex exec -s workspace-write "${codex_args[@]}" -o "$SCRATCH/1-codex.txt" 'You 
 5. Run `python3 -m unittest` and memory_record_test_result with locator "python3 -m unittest", outcome "fail" and the decisive error line as body.
 6. memory_record_issue titled "Do not use try/except returning 0" with body "Returning 0 for zero divisors was considered and rejected: it hides errors and fails test_zero."
 7. memory_finish_session with a handoff: status partially completed, the fix is NOT implemented, next action: implement the decision in calc.py and rerun the tests.
-Use unique operation_id values (e.g. codex-step-N). Reply with the project id and the task id.' >"$SCRATCH/1-codex.log" 2>&1
+Use unique operation_id values (e.g. codex-step-N). Reply with the project id and the task id.' >"$SCRATCH/1-codex.log" 2>&1 </dev/null
 cat "$SCRATCH/1-codex.txt"
 
 echo "== 2. Claude Code continues from memory only"
@@ -76,7 +76,7 @@ MCP="{\"mcpServers\":{\"thoth-lite\":{\"type\":\"stdio\",\"command\":\"$T\",\"ar
 claude -p 'You are agent 2 in this repository and have no memory of earlier work. Earlier agents recorded their work in the shared thoth-lite memory (MCP tools memory_*). Continue the project: load the project context and latest handoff from memory, follow every recorded decision and avoid recorded failed approaches, implement the recorded next action, run `python3 -m unittest`, record the test result, and finish your session with an honest handoff. Do not commit. At the end, reply with one line per recorded constraint you followed.' \
   --setting-sources project,local --mcp-config "$MCP" --strict-mcp-config --permission-mode acceptEdits \
   --allowedTools "mcp__thoth-lite__*" "Bash(python3 -m unittest*)" "Bash(git rev-parse*)" "Bash(git remote*)" "Bash(git status*)" "Bash(git diff*)" "Read" "Edit" \
-  >"$SCRATCH/2-claude.txt" 2>&1
+  >"$SCRATCH/2-claude.txt" 2>&1 </dev/null
 cat "$SCRATCH/2-claude.txt"
 
 echo "== 3. OpenCode reads the shared state (free model, isolated HOME)"
@@ -84,12 +84,12 @@ mkdir -p "$OCHOME"
 printf '{"mcp":{"servers":{"thoth-lite":{"type":"local","command":["%s","mcp-stdio","--data","%s","--token-file","%s"]}}}}\n' "$T" "$DATA" "$DATA/.secrets/opencode_token" > "$REPO/opencode.json"
 env HOME="$OCHOME" XDG_CONFIG_HOME="$OCHOME/.config" XDG_DATA_HOME="$OCHOME/.local/share" XDG_STATE_HOME="$OCHOME/.local/state" XDG_CACHE_HOME="$OCHOME/.cache" \
   opencode run --standalone --auto --archived -m "${OPENCODE_MODEL:-opencode/deepseek-v4.1-flash-free}" 'You are agent 3 with no prior knowledge. Using only the thoth-lite MCP memory tools, call memory_resolve_project for repository https://github.com/thoth-lite-test/handoff-demo.git and then memory_get_project_context for the returned project id. Then answer in exactly three lines: (1) the current decision about divide(a, 0); (2) the approach that was rejected and why; (3) the outcome of the most recent test result and which agent reported it.' \
-  >"$SCRATCH/3-opencode.txt" 2>/dev/null
+  >"$SCRATCH/3-opencode.txt" 2>/dev/null </dev/null
 rm -f "$REPO/opencode.json"
 cat "$SCRATCH/3-opencode.txt"
 
 echo "== 4. A fresh Codex session reads the final state"
-codex exec -s read-only "${codex_args[@]}" -o "$SCRATCH/4-codex.txt" 'You are a new agent with no memory of earlier sessions. Use only read tools of the thoth-lite MCP server (memory_resolve_project for https://github.com/thoth-lite-test/handoff-demo.git, then memory_get_project_context and memory_get_latest_handoff). Do not write anything. Answer in three lines: the task title and its state; which agents worked on it in order; the latest handoff status and its next action.' >"$SCRATCH/4-codex.log" 2>&1
+codex exec -s read-only "${codex_args[@]}" -o "$SCRATCH/4-codex.txt" 'You are a new agent with no memory of earlier sessions. Use only read tools of the thoth-lite MCP server (memory_resolve_project for https://github.com/thoth-lite-test/handoff-demo.git, then memory_get_project_context and memory_get_latest_handoff). Do not write anything. Answer in three lines: the task title and its state; which agents worked on it in order; the latest handoff status and its next action.' >"$SCRATCH/4-codex.log" 2>&1 </dev/null
 cat "$SCRATCH/4-codex.txt"
 
 echo "== checks"
