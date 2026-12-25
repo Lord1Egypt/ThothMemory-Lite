@@ -32,6 +32,10 @@ with the tests that reproduce them, and [ADR 1](docs/adr/0001-agent-identity.md)
 
 [docs/adr](docs/adr) has the reasons and the limits of each.
 
+### Fixed
+- The sign of life of a running server gave up after 250 ms when other agents kept the memory busy. It now waits up to
+  10 seconds, like every other write.
+
 ### You need to
 - **OpenCode 1:** run `thoth-lite hooks opencode` again and restart OpenCode. Until then calls about sessions and
   task claims are refused.

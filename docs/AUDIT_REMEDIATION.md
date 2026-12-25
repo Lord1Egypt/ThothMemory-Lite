@@ -47,7 +47,8 @@ asked for, what was done in 0.2.0, and what proves it. As of 2026-12-25.
 Runs: [51625356238](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51625356238) for `c57768f` (part 1; the macOS job had to be repeated because GitHub had no
 machine free) and [51625467388](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51625467388) for `e74ab42` (part 2). Failed on the way:
 [51621825702](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51621825702) (no process identity on Windows, fixed) and
-[51622687742](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51622687742) (defect 9, fixed).
+[51622687742](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51622687742) (defect 9, fixed) and
+[51708143565](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51708143565) (a busy memory; explained in [VALIDATION_REPORT.md](VALIDATION_REPORT.md)).
 
 ## Attacks that were tried
 

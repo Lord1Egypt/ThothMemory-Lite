@@ -73,6 +73,7 @@ type stressAgent struct {
 	session  string
 	marker   string
 	revision int
+	queued   bool   // a checkpoint of its hook is still to be stored
 	last     string // operation of the last acknowledged checkpoint
 	ops      int
 	sent     map[string]any // last acknowledged write, for others to replay
@@ -106,6 +107,7 @@ type stress struct {
 	refusals   int
 	attacks    int
 	retried    int
+	busy       int // answers that asked for a retry because the memory was busy
 	backups    int
 	calls      atomic.Int64
 }
@@ -183,9 +185,32 @@ func (s *stress) violation(kind, format string, args ...any) {
 	s.violations[kind] = append(s.violations[kind], fmt.Sprintf(format, args...))
 }
 
-// send makes one call as the agent. lost means the server died under it, so
-// nobody knows whether it was carried out.
+// busyAnswer is what a server says that waited 10 s for the write lock, as when
+// the machine's disk stalls. It asks for the same operation again.
+const busyAnswer = "transient database conflict; retry with the same operation_id"
+
+// send makes a call as the agent, and repeats it while the memory is busy.
+// lost means the server died under it, so nobody knows whether it was carried
+// out.
 func (s *stress) send(a *stressAgent, tool string, args map[string]any) (out string, failed, lost bool) {
+	for try := 0; ; try++ {
+		began := time.Now()
+		out, failed, lost = s.sendOnce(a, tool, args)
+		if took := time.Since(began); lost || !failed || !strings.Contains(out, busyAnswer) {
+			return
+		} else if took < 10*time.Second {
+			s.violation("gave up early", "%s %s after %v", a.id, tool, took)
+		}
+		s.mu.Lock()
+		s.busy++
+		s.mu.Unlock()
+		if try == 20 {
+			return
+		}
+	}
+}
+
+func (s *stress) sendOnce(a *stressAgent, tool string, args map[string]any) (out string, failed, lost bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	meta := mcp.Meta{}
@@ -240,6 +265,31 @@ func (s *stress) write(a *stressAgent, tool string, args map[string]any) (string
 	}
 }
 
+// hook runs a lifecycle hook as the agent's client would. The lock is given
+// back even when a helper ends the test, or chaos would wait for it forever.
+func (s *stress) hook(a *stressAgent, event string, payload map[string]any) string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.client == "claude" {
+		return a.win.mustHook(event, a.id, payload)
+	}
+	return s.w.opencode(a.dir, event, a.id)
+}
+
+// advance is a write at the session's current revision. A checkpoint the agent's
+// hook had to queue raises it whenever it is stored; only then may the agent be
+// told that its revision is stale, and it reloads the session and goes on.
+func (s *stress) advance(a *stressAgent, tool string, args map[string]any) (string, bool) {
+	args["expected_revision"] = a.revision
+	out, failed := s.write(a, tool, args)
+	if failed && a.queued && strings.Contains(out, "stale revision") {
+		s.refresh(a)
+		args["expected_revision"] = a.revision
+		return s.write(a, tool, args)
+	}
+	return out, failed
+}
+
 func (a *stressAgent) op(kind string) string {
 	a.ops++
 	return fmt.Sprintf("%s-%s-%d", a.id, kind, a.ops)
@@ -251,7 +301,7 @@ var idPattern = regexp.MustCompile(`"id":"([0-9a-f-]{36})"`)
 // startup race has it, or with a tool call.
 func (s *stress) open(a *stressAgent) {
 	s.mu.Lock()
-	a.session, a.marker, a.last, a.revision = "", fmt.Sprintf("PRIVATE-%s-%d-", a.id, a.ops), "", 1
+	a.session, a.marker, a.last, a.revision, a.queued = "", fmt.Sprintf("PRIVATE-%s-%d-", a.id, a.ops), "", 1, false
 	s.live[a.marker] = true
 	s.mu.Unlock()
 	session := ""
@@ -264,14 +314,10 @@ func (s *stress) open(a *stressAgent) {
 		}
 	}()
 	if a.client == "claude" || (a.client == "opencode" && a.rnd.Intn(2) == 0) {
-		var out string
-		a.mu.RLock()
-		if a.client == "claude" {
-			out = a.win.mustHook("start", a.id, map[string]any{"source": "startup"})
-		} else {
-			out = s.w.opencode(a.dir, "start", a.id)
+		out := s.hook(a, "start", map[string]any{"source": "startup"})
+		for try := 0; try < 20 && strings.Contains(out, "session not started"); try++ {
+			out = s.hook(a, "start", map[string]any{"source": "startup"}) // the memory was busy
 		}
-		a.mu.RUnlock()
 		s.foreign(a, "startup briefing", out)
 		session = sessionID(s.w.t, out)
 	} else {
@@ -381,7 +427,7 @@ func (s *stress) step(a *stressAgent) {
 	switch k := a.rnd.Intn(20); k {
 	case 0, 1, 2, 3:
 		op := a.op("checkpoint")
-		out, failed := s.write(a, "checkpoint_session", own(op, map[string]any{"expected_revision": a.revision, "git_revision": p.head, "body": a.marker + " " + op + ".", "next_action": a.marker, "blockers": []string{a.marker}}))
+		out, failed := s.advance(a, "checkpoint_session", own(op, map[string]any{"git_revision": p.head, "body": a.marker + " " + op + ".", "next_action": a.marker, "blockers": []string{a.marker}}))
 		if failed {
 			s.violation("refused own work", "%s checkpoint at revision %d (stored: %d): %s", a.id, a.revision, s.w.sql("SELECT revision FROM sessions WHERE id=?", a.session), out)
 			return
@@ -455,13 +501,8 @@ func (s *stress) step(a *stressAgent) {
 		if a.client == "codex" {
 			return
 		}
-		a.mu.RLock()
-		if a.client == "claude" {
-			a.win.mustHook("checkpoint", a.id, nil)
-		} else {
-			s.w.opencode(a.dir, "checkpoint", a.id)
-		}
-		a.mu.RUnlock()
+		out := s.hook(a, "checkpoint", nil)
+		a.queued = a.queued || strings.Contains(out, "write queued for retry")
 		s.refresh(a)
 	case 19:
 		if a.rnd.Intn(3) > 0 {
@@ -470,7 +511,7 @@ func (s *stress) step(a *stressAgent) {
 		s.mu.Lock()
 		s.live[a.marker] = false // from here on others may read it
 		s.mu.Unlock()
-		if out, failed := s.write(a, "finish_session", own(a.op("finish"), map[string]any{"expected_revision": a.revision, "git_revision": p.head, "body": a.marker + " done."})); failed {
+		if out, failed := s.advance(a, "finish_session", own(a.op("finish"), map[string]any{"git_revision": p.head, "body": a.marker + " done."})); failed {
 			s.violation("refused own work", "%s finish: %s", a.id, out)
 			return
 		}
@@ -572,11 +613,13 @@ func (s *stress) chaos(stop <-chan struct{}) {
 			continue
 		}
 		_ = h.cmd.Process.Kill() // without the lock: calls are in flight
-		h.mu.Lock()
-		h.cs.Close()
-		s.launch(h)
-		h.kills++
-		h.mu.Unlock()
+		func() {
+			h.mu.Lock()
+			defer h.mu.Unlock() // also when the server does not start and the test ends
+			h.cs.Close()
+			s.launch(h)
+			h.kills++
+		}()
 	}
 }
 
@@ -652,9 +695,10 @@ func (s *stress) run() {
 		kills += h.kills
 	}
 	report := map[string]any{"agents": len(s.agents), "servers": len(s.hosts), "seconds": took.Seconds(), "calls": s.calls.Load(), "calls_per_second": float64(s.calls.Load()) / took.Seconds(),
-		"acknowledged_writes": len(s.acked), "attacks": s.attacks, "attacks_refused": s.refusals, "server_kills": kills, "calls_repeated_after_kill": s.retried, "backups": s.backups, "violations": map[string]int{}, "os": runtime.GOOS + "/" + runtime.GOARCH}
+		"acknowledged_writes": len(s.acked), "attacks": s.attacks, "attacks_refused": s.refusals, "server_kills": kills, "calls_repeated_after_kill": s.retried, "busy_answers": s.busy, "backups": s.backups, "violations": map[string]int{}, "os": runtime.GOOS + "/" + runtime.GOARCH}
 	for kind, l := range s.latencies {
 		slices.Sort(l)
+		report[kind+"_max_ms"] = l[len(l)-1].Milliseconds()
 		for _, q := range []int{50, 95, 99} {
 			report[fmt.Sprintf("%s_p%d_ms", kind, q)] = float64(l[(len(l)-1)*q/100].Microseconds()) / 1000
 		}

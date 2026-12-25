@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -509,5 +510,47 @@ func TestExportCarriesTheNewRows(t *testing.T) {
 	}
 	if out, e := run(t, emptyMemory(t).home, []byte(strings.Replace(doc, "go on", "go off", 1)), "import"); e == nil {
 		t.Errorf("a modified export was accepted: %s", out)
+	}
+}
+
+// TestBusyMemory holds the write lock as a stalled disk would. Short waits go
+// unnoticed; after a long one the agent is told to repeat the same operation,
+// which is then carried out once.
+func TestBusyMemory(t *testing.T) {
+	t.Setenv("THOTH_SQLITE_BUSY_MS", "2000") // rules out newWorld, which makes a test parallel
+	w := world{t, filepath.Join(t.TempDir(), "memory")}
+	if out, e := run(t, w.home, nil, "init"); e != nil {
+		t.Fatal(out)
+	}
+	dir, head := w.checkout("alpha")
+	a := native{t, w.server("claude", dir), nil}
+	p := w.register(a.cs, "alpha")
+	session := a.start(p, "busy-start-1", head)
+	record := a.record(p, "note", "busy-note-1", "Owner rule")
+
+	unlock := lockMemory(t, w.home)
+	time.AfterFunc(time.Second, unlock)
+	if out, e := run(t, w.home, nil, "pin", p, record); e != nil {
+		t.Errorf("pin did not wait for a busy memory: %s", out)
+	}
+
+	lease := func(op string) float64 {
+		return a.row("acquire_lease", map[string]any{"project_id": p, "session_id": session, "operation_id": op, "resource": "a.go"})["generation"].(float64)
+	}
+	first := lease("busy-lease-1")
+	release := map[string]any{"project_id": p, "session_id": session, "operation_id": "busy-release-1", "generation": first}
+	unlock = lockMemory(t, w.home)
+	out, failed := a.call("release_lease", release)
+	unlock()
+	if !failed || !strings.Contains(out, busyAnswer) {
+		t.Fatalf("got %s", out)
+	}
+	for range 2 { // the repetition of a finished operation changes nothing
+		if out = a.ok("release_lease", release); !strings.Contains(out, `"released":true`) {
+			t.Fatalf("got %s", out)
+		}
+	}
+	if second := lease("busy-lease-2"); second <= first {
+		t.Errorf("generation %v after %v", second, first)
 	}
 }
