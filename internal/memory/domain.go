@@ -16,7 +16,7 @@ import (
 
 // LiteVersion is the ThothMemory Lite release. Lite started from
 // ThothMemory UltraLite 0.1.0 (source commit recorded in docs/PROVENANCE.md).
-const LiteVersion = "0.1.2"
+const LiteVersion = "0.2.0"
 
 type Principal struct {
 	ID       string   `json:"id"`

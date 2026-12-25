@@ -7,7 +7,7 @@ as an MCP server and share one local memory: projects, sessions, checkpoints, ta
 evidence and handoffs. A new agent session picks up exactly where another agent, or another client, left off.
 There is no database server, no network listener, no Docker and no paid API.
 
-**Status: 0.1.2.** Successor to ThothMemory UltraLite 0.1.0 ([provenance](docs/PROVENANCE.md)).
+**Status: 0.2.0.** Successor to ThothMemory UltraLite 0.1.0 ([provenance](docs/PROVENANCE.md)).
 What is verified, and how, is in [docs/VALIDATION_REPORT.md](docs/VALIDATION_REPORT.md).
 
 ## Install
@@ -24,12 +24,12 @@ darwin/arm64, android/arm64), check it against `SHA256SUMS`, and put `thoth-lite
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf thoth-lite-v0.1.2-linux-amd64.tar.gz
-install -m 755 thoth-lite-v0.1.2-linux-amd64/thoth-lite ~/.local/bin/
+tar -xzf thoth-lite-v0.2.0-linux-amd64.tar.gz
+install -m 755 thoth-lite-v0.2.0-linux-amd64/thoth-lite ~/.local/bin/
 ```
 
-Android builds are cross-compiled and not runtime-tested. Upgrading from 0.1.0-dev:
-[docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#from-010-dev-to-010).
+Android builds are cross-compiled and not runtime-tested. **Upgrading from
+0.1.x:** make a backup first, and see [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md#from-01x-to-020).
 
 ## Connect your agents
 
@@ -108,8 +108,10 @@ See [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md).
 | [Decisions](docs/adr) | why identity, checkpoints, leases, relations, priorities and metrics work as they do |
 | [DISASTER_RECOVERY](docs/DISASTER_RECOVERY.md) | local backup, restore, new-machine recovery |
 | [SECURITY](docs/SECURITY.md) | model, controls, findings fixed |
-| [PERFORMANCE](docs/PERFORMANCE.md) | measured numbers vs UltraLite |
+| [PERFORMANCE](docs/PERFORMANCE.md) | measured numbers, also against earlier versions |
 | [VALIDATION_REPORT](docs/VALIDATION_REPORT.md), [RELEASE_CHECKLIST](docs/RELEASE_CHECKLIST.md) | evidence and release gates |
+| [AUDIT_REMEDIATION](docs/AUDIT_REMEDIATION.md) | what the audit of 0.1.2 asked for, and the state of each item |
+| [DISTRIBUTION](docs/DISTRIBUTION.md) | Agent Skill, MCP registry metadata, what registries ask for |
 
 ## License
 

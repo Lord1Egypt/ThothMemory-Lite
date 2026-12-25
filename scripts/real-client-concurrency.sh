@@ -103,10 +103,11 @@ print("hooks=" + toml(json.load(open(sys.argv[1]))["hooks"]))
 PY
 )
 
+# EXEC=exec replaces the shell, so that a server started with & has the process ID $! names.
 isolated() { # HOME-DIR COMMAND...
   local h=$1; shift
   mkdir -p "$h"
-  env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" "$@"
+  ${EXEC:-} env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" "$@"
 }
 
 prompt() { local r="RESIDENT_${1%-*}"; cat <<TXT
@@ -129,7 +130,7 @@ if [ -n "${OPENCODE1:-}" ]; then
   (cd "$SCRATCH/oc1" && PATH="$(dirname "$OPENCODE1"):$PATH" && isolated "$SCRATCH/h1" "$T" --data "$DATA" connect opencode --yes && isolated "$SCRATCH/h1" "$T" --data "$DATA" hooks opencode --scope user --yes) >"$SCRATCH/out/oc1-install.log" 2>&1
   if [ -n "${OPENCODE1_SDK:-}" ]; then cp -R "$OPENCODE1_SDK/package.json" "$OPENCODE1_SDK/package-lock.json" "$OPENCODE1_SDK/node_modules" "$SCRATCH/h1/.config/opencode/"; fi
   port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-  (cd "$SCRATCH/oc1" && isolated "$SCRATCH/h1" "$OPENCODE1" serve --port "$port" --hostname 127.0.0.1) >"$SCRATCH/out/oc1-server.log" 2>&1 &
+  (cd "$SCRATCH/oc1" && EXEC=exec isolated "$SCRATCH/h1" "$OPENCODE1" serve --port "$port" --hostname 127.0.0.1) >"$SCRATCH/out/oc1-server.log" 2>&1 &
   pids+=($!)
   for _ in $(seq 60); do grep -q listening "$SCRATCH/out/oc1-server.log" && break; sleep 0.5; done
   # The first message waits for the plugin SDK; do not count that as the agents' time.

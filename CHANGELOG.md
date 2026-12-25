@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-25)
 
 ### Agents are identified by their client, not by what the model passes
 
@@ -27,6 +27,7 @@ with the tests that reproduce them, and [ADR 1](docs/adr/0001-agent-identity.md)
   top of every briefing.
 - **`max_bytes`** for `memory_get_project_context`; the answer says what was left out.
 - **`thoth-lite metrics`**: optional local counters of tool calls. Off by default.
+- **An Agent Skill**, [skills/thothmemory-lite](skills/thothmemory-lite/SKILL.md), and metadata for the MCP registry.
 - Portable export format 2 for projects that use these. Projects that do not are still exported as format 1.
 
 [docs/adr](docs/adr) has the reasons and the limits of each.

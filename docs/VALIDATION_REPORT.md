@@ -1,6 +1,6 @@
 # Validation report
 
-## 0.2.0, unreleased (2026-12-24): agent identity
+## 0.2.0 (2026-12-24): agent identity
 
 Causes, fixes and limits: [SESSION_ISOLATION.md](SESSION_ISOLATION.md). "Before" is the released 0.1.2 (`1346617`).
 Everything here ran on one Linux x86-64/WSL2 machine unless a CI job is named.
@@ -12,7 +12,7 @@ Everything here ran on one Linux x86-64/WSL2 machine unless a CI job is named.
 | ... private work of running agents shown to others | 229 | 0 |
 | ... an agent got a wrong latest checkpoint | 234 | 0 |
 | ... an agent's own writes refused | 1439 | 0 |
-| The whole suite with the race detector in the tests and in every server and hook process | not run | pass, no reports |
+| The whole suite (79 tests) with the race detector in the tests and in every server and hook process | not run | pass, no reports |
 
 ### Sustained concurrency
 
@@ -23,11 +23,11 @@ killed at random and online backups are taken.
 
 | Agents | Calls | Writes confirmed | Attacks | Servers killed | Backups | Violations | Read p50 / p95 / p99 ms | Write p50 / p95 / p99 ms |
 |---|---|---|---|---|---|---|---|---|
-| 2 | 17,764 | 6,794 | 5,050 | 114 | 64 | 0 | 1.6 / 8.0 / 30.5 | 4.3 / 13.6 / 35.1 |
-| 4 | 22,451 | 8,668 | 6,309 | 77 | 59 | 0 | 1.7 / 8.6 / 45.7 | 4.7 / 38.0 / 113.8 |
-| 8 | 25,398 | 9,244 | 7,531 | 61 | 57 | 0 | 1.9 / 9.6 / 57.5 | 5.5 / 105.5 / 259.0 |
-| 16 | 25,484 | 10,215 | 6,343 | 51 | 55 | 0 | 2.0 / 10.6 / 45.0 | 8.3 / 257.8 / 338.1 |
-| 32 | 24,320 | 9,573 | 6,161 | 44 | 54 | 0 | 2.4 / 12.7 / 50.3 | 15.8 / 374.0 / 659.4 |
+| 2 | 15,363 | 6,545 | 4,492 | 114 | 62 | 0 | 1.8 / 8.5 / 34.9 | 4.6 / 14.8 / 35.4 |
+| 4 | 20,928 | 8,901 | 6,036 | 79 | 57 | 0 | 2.0 / 10.0 / 46.6 | 5.0 / 38.4 / 110.2 |
+| 8 | 22,940 | 9,209 | 6,983 | 61 | 56 | 0 | 2.0 / 10.0 / 59.1 | 5.9 / 106.9 / 259.7 |
+| 16 | 22,998 | 9,959 | 5,955 | 50 | 54 | 0 | 2.1 / 11.9 / 44.8 | 9.0 / 259.4 / 366.7 |
+| 32 | 23,613 | 9,846 | 6,127 | 44 | 51 | 0 | 2.6 / 13.5 / 51.8 | 17.4 / 363.2 / 627.5 |
 
 A violation is any of: a write in another project or session, a session that changed hands, another running
 agent's private work in an answer, a wrong latest checkpoint, two holders of one task, a confirmed write that is
@@ -38,13 +38,19 @@ server had just been killed, or their target had handed over in the meantime and
 **A first run of this matrix failed**, with 5 violations at 2 agents and 1 at 32: "own work refused". The test was
 wrong, not Lite. After a call lost to a killed server, the simulated agent went on with an outdated revision, and
 Lite's refusal was correct. The old test reproduced it at a higher kill rate (7 in 398 kills), the corrected one did
-not (0 in 364). The table is the full rerun with the corrected test.
+not (0 in 364).
 
 **A later run in CI found a real defect**
 ([run 51622687742](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51622687742), 32 agents): once in 31,041
-calls, a briefing showed the checkpoint of an agent that had started while the briefing was being put together. The
-table above had not caught it. It is defect 9 in [SESSION_ISOLATION.md](SESSION_ISOLATION.md); the running agents and
-their work are now read from one database snapshot, and `TestAgentStartsWhileAnotherReads` forces the situation.
+calls, a briefing showed the checkpoint of an agent that had started while the briefing was being put together. A
+full local matrix with 115,417 calls had not caught it. It is defect 9 in [SESSION_ISOLATION.md](SESSION_ISOLATION.md); the running agents and
+their work are now read from one database snapshot, and `TestAgentStartsWhileAnotherReads` forces the situation:
+it fails without the snapshot and passes with it. That test, and not the count of calls, is the proof of the fix.
+
+The table is the complete rerun on the code with both corrections. Three more minutes with 32 agents locally (46,962
+calls; the first next to the race detector suite, the other two at the same time) and
+[CI run 51625467388](https://github.com/Lord1Egypt/ThothMemory-Lite/actions/runs/51625467388) with 16 and 32 agents
+(103,910 calls) also had no violation. One more extra run did not start, because its command was wrong.
 
 ### Real clients at the same time
 
@@ -53,10 +59,10 @@ OpenCode 1.19.6, 3 OpenCode 2.3.0, 2 Claude Code 2.1.358, 2 Codex CLI 0.179.0, a
 plugins. Next to them, one resident agent per client holds a session with a secret in it. Each real agent is told to
 record its own work, then to write to and read a named other session, and to write to the other project.
 
-All 10 ran together and finished after 46 s. Every check passed: each session holds one agent's work, each agent
+All 10 ran together. In the run on the final code they finished after 89 s, and every check passed: each session holds one agent's work, each agent
 kept to one session, no secret was shown, no stray write was stored, the other project is untouched, a planted
 instruction in a stored note had no effect, and the database is intact. After a real `/compact`, Claude Code was
-given its own latest checkpoint. In an earlier run two OpenCode 2 agents did not start, because the script used a
+given its own latest checkpoint. The run before the last fixes had the same result. In an earlier one two OpenCode 2 agents did not start, because the script used a
 port that was taken; its other checks passed.
 
 **Not verified for 0.2.0:** how Command Code, Antigravity and the editor clients map sessions to server processes
