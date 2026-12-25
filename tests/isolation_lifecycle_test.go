@@ -267,12 +267,12 @@ func TestUpgradeFromSchema3KeepsHistoryAndOldSessions(t *testing.T) {
 	invoke(t, c, "claim_task", map[string]any{"project_id": p, "task_id": task, "operation_id": "claim-old", "expected_revision": 1}, false)
 	c.Close()
 	// Take the file back to what 0.1.0-dev left behind.
-	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
+	for _, q := range backToSchema3 {
 		w.exec(q)
 	}
 	db := filepath.Join(w.home, "memory.db")
 	before := dbDigests(t, db, append([]string{"project_aliases", "client_integrations"}, ultraliteTables...))
-	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "005_native_sessions.sql") {
+	if out, e := run(t, w.home, nil, "status"); e != nil || !strings.Contains(out, "009_retrieval_metrics.sql") {
 		t.Fatal(out)
 	}
 	for table, want := range before {
@@ -352,7 +352,7 @@ func TestManyProcessesMigrateAtOnce(t *testing.T) {
 	sess := w.start(c, p, head, "start-old")
 	invoke(t, c, "checkpoint_session", checkpointArgs(p, sess, head, "checkpoint-old", 1), false)
 	c.Close()
-	for _, q := range []string{"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"} {
+	for _, q := range backToSchema3 {
 		w.exec(q)
 	}
 	want := w.migrationCount() + 2
@@ -420,5 +420,41 @@ func TestRestoreIsRefusedWhileAgentsWork(t *testing.T) {
 	}
 	if n := w.sql("SELECT COUNT(*) FROM records WHERE session_id=?", sess); n != 0 {
 		t.Fatal("not the backup's state")
+	}
+}
+
+// backToSchema3 undoes the migrations after the one 0.1.0 ended with.
+var backToSchema3 = []string{"DROP TABLE retrieval_metrics", "DROP TABLE record_pins", "DROP TABLE record_tags", "DROP TABLE memory_relations", "DROP TABLE resource_fences", "DROP TABLE resource_leases",
+	"DROP TABLE checkpoint_evidence", "DROP TABLE checkpoint_tasks", "DROP TABLE checkpoints",
+	"DROP TABLE task_claim_holders", "DROP TABLE session_bindings", "DROP TABLE agent_instances", "DROP TRIGGER session_project_immutable", "DELETE FROM schema_migrations WHERE version>='004'"}
+
+// Rows about agents that are gone do not pile up, and removing them costs no
+// history. A session nobody finished keeps its owner, so it can be resumed.
+func TestRuntimeRowsAreRemovedAfterAMonth(t *testing.T) {
+	w := newWorld(t)
+	dir, head := w.checkout("alpha")
+	finished, open := w.server("claude", dir), w.server("codex", dir)
+	p := w.register(finished, "alpha")
+	sess, unfinished := w.start(finished, p, head, "start-finished"), w.start(open, p, head, "start-open")
+	task := id(invoke(t, finished, "create_task", map[string]any{"project_id": p, "operation_id": "create-task", "title": "Task"}, false))
+	invoke(t, finished, "claim_task", map[string]any{"project_id": p, "task_id": task, "session_id": sess, "operation_id": "claim-task", "expected_revision": 1}, false)
+	invoke(t, finished, "finish_session", checkpointArgs(p, sess, head, "finish-it", 1), false)
+	const old = "='2020-01-01T00:00:00.000000Z'"
+	w.edit("UPDATE agent_instances SET last_seen_at"+old, "UPDATE session_bindings SET last_seen_at"+old, "UPDATE task_claim_holders SET claimed_at"+old)
+	records := w.sql("SELECT COUNT(*) FROM records")
+
+	w.start(w.server("claude", dir), p, head, "start-later")
+	for query, want := range map[string]int{
+		"SELECT COUNT(*) FROM agent_instances":                                        2,
+		"SELECT COUNT(*) FROM session_bindings":                                       2,
+		"SELECT COUNT(*) FROM session_bindings WHERE session_id='" + unfinished + "'": 1,
+		"SELECT COUNT(*) FROM task_claim_holders":                                     0,
+		"SELECT COUNT(*) FROM sessions":                                               3,
+		"SELECT COUNT(*) FROM tasks":                                                  1,
+		"SELECT COUNT(*) FROM records":                                                records,
+	} {
+		if n := w.sql(query); n != want {
+			t.Errorf("%s: %d, want %d", query, n, want)
+		}
 	}
 }

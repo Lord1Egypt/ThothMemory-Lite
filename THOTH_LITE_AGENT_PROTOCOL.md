@@ -1,4 +1,4 @@
-# ThothMemory Lite agent protocol (v3)
+# ThothMemory Lite agent protocol (v4)
 
 **Short form (follow all of it):** work only on what your user asked, in the
 project of the checkout you were started in; resolve that project and load its context
@@ -82,6 +82,8 @@ Pick the smallest fitting tool:
 | Work to do or in progress | `memory_create_task`, `memory_claim_task`, `memory_update_task` | Always pass `expected_revision`. |
 | A test or build result | `memory_record_test_result` | Command, revision, outcome, short output. |
 | A commit or CI link | `memory_attach_evidence` | |
+| A decision or fix settles an issue, or a finding contradicts a record | `memory_link_records` | `resolves` takes the issue out of briefings. |
+| You are about to edit files in a checkout another agent also uses | `memory_acquire_lease` | Release it when done. |
 | Progress that fits nowhere else | `memory_append_event` | Rarely. |
 
 Rules:
@@ -99,6 +101,10 @@ Rules:
   agent's project, session or task. Nothing was written. Do not work around it: go back
   to your own project and session. If your own IDs are refused, tell the user.
 - Claim a task before working on it, with your `session_id`, and release it when you stop.
+- A lease tells other agents which file, directory or named resource you are working on. If yours is
+  refused, someone else is working there: do something else, do not edit it. If Lite says your lease has
+  ended, look at the current state before you go on. It does not lock the file.
+- Tag a record `critical` only if work goes wrong without knowing it. Tags are your opinion, not verification.
 - Always give each write a stable, unique `operation_id` (for example the first characters
   of your session ID plus a counter; never just `step-1`, which another agent may use). After a timeout or error,
   retry with **the same operation_id and the same arguments**; a new ID would
@@ -130,7 +136,8 @@ Call `memory_checkpoint_session` (with the session's `expected_revision`). The
 checkpoint must let a stranger resume: current objective, what is done, what is
 in progress, the current git revision, uncommitted or unverified changes, what you
 tried and why it failed, decisions and reasons, evidence IDs, and the single best
-next action. After compaction, call `memory_get_session` with your session ID: it returns your own
+next action. Put the next action in `next_action`, what blocks you in `blockers`, and IDs in
+`task_ids` and `evidence_ids`; the rest belongs in `body`. After compaction, call `memory_get_session` with your session ID: it returns your own
 latest checkpoint. Do not take your next step from another session's checkpoint or
 handoff.
 

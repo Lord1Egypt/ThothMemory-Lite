@@ -6,8 +6,10 @@ package memory
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -62,6 +64,23 @@ type Input struct {
 	Limit            int      `json:"limit,omitempty"`
 	Offset           int      `json:"offset,omitempty"`
 	DependsOn        []string `json:"depends_on,omitempty"`
+
+	// Fields added later must be omitted when empty: the JSON of an Input is
+	// what a repeated operation_id is compared by, also with stored hashes.
+	NextAction   string   `json:"next_action,omitempty"`
+	Blockers     []string `json:"blockers,omitempty"`
+	TaskIDs      []string `json:"task_ids,omitempty"`
+	EvidenceIDs  []string `json:"evidence_ids,omitempty"`
+	Resource     string   `json:"resource,omitempty"`
+	ResourceKind string   `json:"resource_kind,omitempty"`
+	Minutes      int      `json:"minutes,omitempty"`
+	Generation   int64    `json:"generation,omitempty"`
+	Relation     string   `json:"relation,omitempty"`
+	FromID       string   `json:"from_id,omitempty"`
+	ToID         string   `json:"to_id,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Tag          string   `json:"tag,omitempty"`
+	MaxBytes     int      `json:"max_bytes,omitempty"`
 }
 
 var ErrConflict = errors.New("conflict: stale revision, claim ownership or idempotency payload")
@@ -77,7 +96,7 @@ var (
 
 func IsWrite(tool string) bool {
 	switch tool {
-	case "create_project", "create_task", "start_session", "checkpoint_session", "claim_task", "release_task", "update_task", "append_event", "record_decision", "record_issue", "record_observation", "record_idea", "record_note", "attach_evidence", "record_test_result", "finish_session", "attest_evidence":
+	case "create_project", "create_task", "start_session", "checkpoint_session", "claim_task", "release_task", "update_task", "append_event", "record_decision", "record_issue", "record_observation", "record_idea", "record_note", "attach_evidence", "record_test_result", "finish_session", "attest_evidence", "link_records", "acquire_lease", "release_lease":
 		return true
 	}
 	return false
@@ -139,7 +158,7 @@ func Revision(s string) bool {
 }
 
 func validate(a Input) error {
-	for _, v := range []string{a.ProjectID, a.TaskID, a.SessionID, a.EvidenceID, a.Supersedes, a.ExactID} {
+	for _, v := range append([]string{a.ProjectID, a.TaskID, a.SessionID, a.EvidenceID, a.Supersedes, a.ExactID, a.FromID, a.ToID}, append(append([]string{}, a.TaskIDs...), a.EvidenceIDs...)...) {
 		if v != "" && !UUID(v) {
 			return errors.New("invalid UUID")
 		}
@@ -148,7 +167,7 @@ func validate(a Input) error {
 		return errors.New("git_revision must be a full commit SHA")
 	}
 	if len(a.Body) > 8000 || len(a.Title) > 500 || len(a.Query) > 500 || len(a.Agent) > 100 || len(a.Branch) > 500 || len(a.Locator) > 2000 || len(a.ArtifactDigest) > 200 || len(a.Kind) > 100 {
-		return errors.New("input exceeds limit")
+		return errors.New("input exceeds limit: body 8000, locator 2000, title, query and branch 500, artifact_digest 200, agent and kind 100")
 	}
 	if a.Offset < 0 || a.Offset > 10000 || a.Limit < 0 || a.Limit > 100 {
 		return errors.New("invalid pagination: limit <=100, offset <=10000")
@@ -168,23 +187,54 @@ func validate(a Input) error {
 	if len(a.DependsOn) > 50 {
 		return errors.New("too many dependencies")
 	}
+	if len(a.NextAction) > 1000 || len(a.Blockers) > 20 || len(a.TaskIDs) > 20 || len(a.EvidenceIDs) > 20 {
+		return errors.New("a checkpoint takes a next_action of 1000 characters and at most 20 blockers, task_ids and evidence_ids")
+	}
+	for _, b := range a.Blockers {
+		if b == "" || len(b) > 500 {
+			return errors.New("a blocker is a text of at most 500 characters")
+		}
+	}
+	if len(a.Tags) > maxTags {
+		return fmt.Errorf("at most %d tags", maxTags)
+	}
+	for _, t := range append([]string{a.Tag}, a.Tags...) {
+		if t != "" && !contains(Tags, t) {
+			return errors.New("unknown tag " + strconv.Quote(Truncate(t, 40)) + "; use one of: " + strings.Join(Tags, ", "))
+		}
+	}
+	if a.MaxBytes != 0 && (a.MaxBytes < 2000 || a.MaxBytes > 1000000) {
+		return errors.New("max_bytes must be 2000 to 1000000")
+	}
 	return nil
+}
+
+func lower(list []string) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = strings.ToLower(v)
+	}
+	return out
+}
+
+func distinct(list []string) []string {
+	out := []string{}
+	for _, v := range list {
+		if v != "" && !contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // normalize lowercases identifiers so every backend compares UUIDs and
 // revisions identically. The idempotency hash is taken before normalization,
 // so retries of payloads accepted by earlier releases still replay.
 func normalize(a Input) Input {
-	for _, f := range []*string{&a.ProjectID, &a.TaskID, &a.SessionID, &a.EvidenceID, &a.Supersedes, &a.ExactID, &a.GitRevision} {
+	for _, f := range []*string{&a.ProjectID, &a.TaskID, &a.SessionID, &a.EvidenceID, &a.Supersedes, &a.ExactID, &a.GitRevision, &a.FromID, &a.ToID} {
 		*f = strings.ToLower(*f)
 	}
-	if len(a.DependsOn) > 0 {
-		deps := make([]string, len(a.DependsOn))
-		for i, v := range a.DependsOn {
-			deps[i] = strings.ToLower(v)
-		}
-		a.DependsOn = deps
-	}
+	a.DependsOn, a.TaskIDs, a.EvidenceIDs, a.Tags = lower(a.DependsOn), distinct(lower(a.TaskIDs)), distinct(lower(a.EvidenceIDs)), distinct(a.Tags)
 	return a
 }
 

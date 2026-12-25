@@ -111,7 +111,7 @@ func (s *Scope) Running(now time.Time) (live, gone []string) {
 }
 
 // sessionTools need to know which agent is calling even without a session_id.
-var sessionTools = map[string]bool{"start_session": true, "claim_task": true, "update_task": true, "release_task": true}
+var sessionTools = map[string]bool{"start_session": true, "claim_task": true, "update_task": true, "release_task": true, "acquire_lease": true, "release_lease": true}
 
 // identified refuses calls about sessions and claims from an agent the server
 // cannot tell from its siblings.
@@ -313,6 +313,8 @@ type SessionState struct {
 	Session, Agent, Branch, LastSeen string
 	Binding
 	Tasks []string
+	// Leases are the resources the session says it is working on.
+	Leases []Row
 }
 
 // mine reports whether the binding belongs to this scope. A conversation that
@@ -450,6 +452,9 @@ func (s *Scope) annotate(out map[string]any, sections map[string][]Row, states [
 			continue
 		}
 		row := Row{"session_id": st.Session, "agent_id": st.Agent, "branch": st.Branch, "last_seen_at": st.LastSeen, "owner": o, "claimed_task_ids": st.Tasks}
+		if len(st.Leases) > 0 {
+			row["leases"] = st.Leases
+		}
 		if s != nil && s.Checkout != "" && st.Checkout != "" {
 			row["same_checkout"] = s.Checkout == st.Checkout
 		}

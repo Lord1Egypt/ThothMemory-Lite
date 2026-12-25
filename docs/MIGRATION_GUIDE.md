@@ -28,7 +28,7 @@ What happens:
 
 The command refuses to run if the Lite data directory already contains a database.
 
-Export/import of single projects also works between the two products (portable format version 1). This was
+Export/import of single projects also works between the two products (portable format version 1; a project that uses 0.2.0's checkpoints, relations or tags is exported as version 2, which UltraLite cannot read; `export PROJECT --format 1` leaves those out). This was
 checked manually in both directions against the original UltraLite 0.1.0 binary built from `0ff63ab`
 (export from one, import into the other, then search the imported decisions); CI does not run it, because
 CI has no UltraLite binary.
@@ -39,7 +39,7 @@ CI has no UltraLite binary.
 thoth-lite backup                          # with the old executable; keeps a way back
 # replace the thoth-lite executable, then:
 thoth-lite doctor                          # upgrades the database and checks it
-thoth-lite instructions --dir PROJECT      # protocol v3 (or --scope user, as you installed it)
+thoth-lite instructions --dir PROJECT      # protocol v4 (or --scope user, as you installed it)
 thoth-lite hooks opencode --dir PROJECT    # only if you use the OpenCode plugin
 ```
 

@@ -144,7 +144,7 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 		if tool == "attest_evidence" && !p.Owner {
 			return nil, ErrForbidden
 		}
-		if e := ScreenSecrets(a.Body, a.Title, a.Locator, a.ArtifactDigest); e != nil {
+		if e := ScreenSecrets(append([]string{a.Body, a.Title, a.Locator, a.ArtifactDigest, a.NextAction, a.Resource}, a.Blockers...)...); e != nil {
 			return nil, e
 		}
 		return mutate(ctx, b, p, scope, tool, a, payloadHash(tool, raw))
@@ -163,7 +163,7 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 	case "get_latest_handoff":
 		return b.LatestHandoff(ctx, a.ProjectID)
 	case "search":
-		q := SearchQuery{Text: a.Query, TaskID: a.TaskID, Agent: a.Agent, EvidenceID: a.EvidenceID, ExactID: a.ExactID, CurrentRevision: a.GitRevision, Limit: a.Limit, Offset: a.Offset}
+		q := SearchQuery{Text: a.Query, TaskID: a.TaskID, Agent: a.Agent, EvidenceID: a.EvidenceID, ExactID: a.ExactID, CurrentRevision: a.GitRevision, Limit: a.Limit, Offset: a.Offset, Tag: a.Tag}
 		for _, f := range []struct {
 			s string
 			t **time.Time
@@ -173,11 +173,21 @@ func CallScoped(ctx context.Context, b Backend, p Principal, scope *Scope, tool 
 				*f.t = &v
 			}
 		}
-		return snapshot(ctx, b, func(r Reader) (_ []Row, e error) {
+		return snapshot(ctx, b, func(r Reader) ([]Row, error) {
+			var e error
 			if q.Hide, e = othersRunning(ctx, r, scope, a.ProjectID); e != nil {
 				return nil, e
 			}
-			return r.Search(ctx, a.ProjectID, q)
+			rows, e := r.Search(ctx, a.ProjectID, q)
+			if e != nil || a.ExactID == "" || len(rows) != 1 {
+				return rows, e
+			}
+			if near, e := related(ctx, r, a.ProjectID, a.ExactID, q.Hide); e != nil {
+				return nil, e
+			} else if len(near) > 0 {
+				rows[0]["related"] = near
+			}
+			return rows, nil
 		})
 	case "get_project_context", "get_project_summary":
 		return projectContext(ctx, b, scope, a)
@@ -199,12 +209,48 @@ func payloadHash(tool string, a Input) string {
 	return hex.EncodeToString(h[:])
 }
 
+// trimmable sections can give up rows to a byte budget, least useful first.
+var trimmable = []string{"evidence", "ideas_and_notes", "sessions", "checkpoints", "tasks", "decisions_and_issues"}
+
+// fit removes the last rows, one at a time from the section that has most
+// left, until the briefing takes at most limit bytes of JSON. One row of each
+// section stays, and so do pins, the handoff and the other running agents. It
+// counts bytes, not tokens, which depend on the model.
+func fit(out map[string]any, limit int) (omitted int) {
+	size := func(v any) int { b, _ := json.Marshal(v); return len(b) }
+	// Room for the envelope and the two fields that say what is missing.
+	total := size(out) + 250
+	cut := Row{}
+	for total > limit {
+		pick, most := "", 1
+		for _, name := range trimmable {
+			if rows, _ := out[name].([]Row); len(rows) > most {
+				pick, most = name, len(rows)
+			}
+		}
+		if pick == "" {
+			break
+		}
+		rows := out[pick].([]Row)
+		n := size(rows[most-1]) + 1
+		out[pick] = rows[:most-1]
+		total, omitted = total-n, omitted+n
+		done, _ := cut[pick].(int)
+		cut[pick] = done + 1
+	}
+	if len(cut) > 0 {
+		out["omitted_rows"] = cut
+	}
+	return omitted
+}
+
 func projectContext(ctx context.Context, b Backend, scope *Scope, a Input) (any, error) {
 	sections, states, e := scopedContext(ctx, b, scope, a.ProjectID)
 	if e != nil {
 		return nil, e
 	}
 	out := map[string]any{"content_trust": contentTrust, "current_revision": a.GitRevision}
+	omitted := 0
 	for _, name := range ContextSections {
 		v := sections[name]
 		if v == nil {
@@ -218,7 +264,9 @@ func projectContext(ctx context.Context, b Backend, scope *Scope, a Input) (any,
 			}
 			for _, field := range []string{"body", "summary"} {
 				if text, ok := item[field].(string); ok {
-					item[field] = Truncate(text, 1200)
+					short := Truncate(text, 1200)
+					item[field] = short
+					omitted += max(0, len(text)-len(short))
 				}
 			}
 		}
@@ -229,6 +277,12 @@ func projectContext(ctx context.Context, b Backend, scope *Scope, a Input) (any,
 		next += " " + plural(n, "other agent is", "other agents are") + " running in this project (running_sessions): their sessions and tasks are not yours to continue, and in the same checkout you must not edit the files they are working on."
 	}
 	out["recommended_next_action"] = next
+	if a.MaxBytes > 0 {
+		omitted += fit(out, a.MaxBytes)
+	}
+	if omitted > 0 {
+		out["omitted_bytes"] = omitted
+	}
 	return out, nil
 }
 
@@ -376,6 +430,11 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 				return nil, e
 			}
 		}
+		if tool == "acquire_lease" {
+			if e = replayedLease(ctx, tx, a, cached); e != nil {
+				return nil, e
+			}
+		}
 		var out any
 		e = json.Unmarshal(cached, &out)
 		return out, e
@@ -485,7 +544,19 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 			if scope != nil && scope.InstanceID == "" {
 				title = LifecycleTitle // a hook knows that something happened, not what the agent did
 			}
-			_, e = tx.InsertRecord(ctx, RecordInput{Project: a.ProjectID, Session: a.SessionID, Kind: kind, Title: title, Body: a.Body, Revision: a.GitRevision, Principal: p.ID, Agent: a.Agent})
+			var record Row
+			record, e = tx.InsertRecord(ctx, RecordInput{Project: a.ProjectID, Session: a.SessionID, Kind: kind, Title: title, Body: a.Body, Revision: a.GitRevision, Principal: p.ID, Agent: a.Agent})
+			if e == nil {
+				if title == LifecycleTitle {
+					kind = "lifecycle"
+				} else if !finish {
+					kind = "checkpoint"
+				}
+				result["checkpoint_sequence"], e = tx.InsertCheckpoint(ctx, CheckpointInput{Project: a.ProjectID, Session: a.SessionID, Record: record["id"].(string), Kind: kind, NextAction: a.NextAction, Blockers: a.Blockers, Tasks: a.TaskIDs, Evidence: a.EvidenceIDs})
+			}
+			if e == nil && finish {
+				e = tx.DropLeasesOf(ctx, a.ProjectID, a.SessionID)
+			}
 		}
 	case "release_task":
 		if a.TaskID == "" || a.ExpectedRevision < 1 {
@@ -550,6 +621,17 @@ func mutate(ctx context.Context, b Backend, p Principal, scope *Scope, tool stri
 			}
 		}
 		result, e = tx.InsertRecord(ctx, RecordInput{Project: a.ProjectID, Task: a.TaskID, Session: a.SessionID, Kind: kind, Title: a.Title, Body: a.Body, Revision: a.GitRevision, Principal: p.ID, Agent: a.Agent, Evidence: a.EvidenceID, Supersedes: a.Supersedes})
+		if e == nil && len(a.Tags) > 0 {
+			if e = tx.InsertTags(ctx, a.ProjectID, result["id"].(string), a.Tags); e == nil {
+				result["tags"] = a.Tags
+			}
+		}
+	case "link_records":
+		result, e = linkRecords(ctx, tx, p, a)
+	case "acquire_lease":
+		result, e = acquireLease(ctx, tx, scope, a, time.Now())
+	case "release_lease":
+		result, e = releaseLease(ctx, tx, a)
 	case "attach_evidence", "record_test_result":
 		kind := a.SourceKind
 		if tool == "record_test_result" {
@@ -683,6 +765,14 @@ func eventBody(tool string, a Input) string {
 		if a.State != "" {
 			body += " state=" + a.State + " expected_revision=" + fmt.Sprint(a.ExpectedRevision)
 		}
+	}
+	switch tool {
+	case "link_records":
+		body = a.FromID + " " + a.Relation + " " + a.ToID
+	case "acquire_lease":
+		body = "lease " + a.Resource
+	case "release_lease":
+		body = "released lease " + fmt.Sprint(a.Generation)
 	}
 	if a.Kind != "" {
 		body = a.Kind + ": " + body

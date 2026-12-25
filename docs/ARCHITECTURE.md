@@ -3,7 +3,7 @@
 ```
 Claude Code ─┐                                    ┌─ thoth-lite connect / disconnect / integrations
 Codex CLI ───┤  each launches its own             │   (adapters: config files, verification)
-OpenCode ────┤  `thoth-lite mcp-stdio`            ├─ thoth-lite instructions (protocol v3 in each
+OpenCode ────┤  `thoth-lite mcp-stdio`            ├─ thoth-lite instructions (protocol v4 in each
 Antigravity ─┤  with its own token file           │   client's instruction file)
 Cline ───────┤            │                       └─ thoth-lite hooks / lifecycle (capture)
 Roo Code ────┤            ▼
@@ -49,7 +49,7 @@ are short-lived processes. They all open the same SQLite file:
 | `internal/sqlite` | Engine: connection settings, migrations and guards, integrity checks, snapshots, identity aliases, client integrations |
 | `internal/capture` | Lifecycle events → memory: project resolution, per-client-session state, checkpoints, retry queue |
 | `internal/cli` | Client adapters, instructions, hooks/plugins, permissions, private files, export/import CLI |
-| `internal/portable` | Portable project export/import format (version 1) |
+| `internal/portable` | Portable project export/import format (versions 1 and 2) |
 | `internal/contract` | Behaviour suite every change must pass, driven over in-memory MCP transports |
 | `pkg/memorycore` | In-process embedding API (for example in an Android app's Go core) |
 | `cmd/thoth-bench` | Development benchmark tool (not released) |

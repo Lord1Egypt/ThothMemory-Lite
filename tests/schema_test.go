@@ -122,7 +122,7 @@ func TestUpgradeFromUltraLite010PreservesEveryRow(t *testing.T) {
 		t.Fatal("repeat migration:", e)
 	}
 	got := migrations(t, s.DB)
-	if strings.Join(got, ",") != "001_initial.sql,002_project_aliases.sql,003_client_integrations.sql,004_session_isolation.sql,005_native_sessions.sql" {
+	if strings.Join(got, ",") != "001_initial.sql,002_project_aliases.sql,003_client_integrations.sql,004_session_isolation.sql,005_native_sessions.sql,006_checkpoints.sql,007_resource_leases.sql,008_relations_tags.sql,009_retrieval_metrics.sql" {
 		t.Fatal("applied migrations", got)
 	}
 	if e = sqlite.Check(ctx, s.DB); e != nil {
@@ -342,7 +342,7 @@ func TestClientHandshakeIsRecorded(t *testing.T) {
 // TestCRLFCheckoutKeepsChecksums guards the Windows checkout case: migration
 // files with CRLF line endings must hash like the LF files databases recorded.
 func TestCRLFCheckoutKeepsChecksums(t *testing.T) {
-	for _, name := range []string{"001_initial.sql", "002_project_aliases.sql", "003_client_integrations.sql", "004_session_isolation.sql", "005_native_sessions.sql"} {
+	for _, name := range []string{"001_initial.sql", "002_project_aliases.sql", "003_client_integrations.sql", "004_session_isolation.sql", "005_native_sessions.sql", "006_checkpoints.sql", "007_resource_leases.sql", "008_relations_tags.sql", "009_retrieval_metrics.sql"} {
 		b, e := os.ReadFile(filepath.Join("..", "internal", "sqlite", "schema", name))
 		if e != nil {
 			t.Fatal(e)

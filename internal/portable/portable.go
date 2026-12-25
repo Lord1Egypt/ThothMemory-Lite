@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	Format        = "thothmemory-export"
-	FormatVersion = 1
+	Format = "thothmemory-export"
+	// FormatVersion is the newest format. A project without rows in the tables
+	// added by it is written as version 1, which older releases read too.
+	FormatVersion = 2
 	// MaxBytes bounds an import document before it is parsed.
 	MaxBytes = 512 << 20
 	maxRows  = 2_000_000
@@ -36,23 +38,41 @@ type Table struct {
 	Columns []string
 	Key     []string
 	Mutable bool
+	// Since is the format version that added the table, if not the first.
+	Since int
+}
+
+// tables lists what a document of that format version holds.
+func tables(version int) []Table {
+	out := []Table{}
+	for _, t := range Tables {
+		if t.Since <= version {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Tables are listed in foreign-key insertion order.
 var Tables = []Table{
-	{"projects", []string{"id", "name", "repository", "created_at", "event_budget"}, []string{"id"}, false},
-	{"tasks", []string{"id", "project_id", "title", "state", "revision", "git_revision", "claimed_by", "claim_expires_at", "updated_at"}, []string{"id"}, true},
-	{"task_dependencies", []string{"project_id", "task_id", "depends_on"}, []string{"project_id", "task_id", "depends_on"}, false},
-	{"sessions", []string{"id", "project_id", "agent_id", "principal_id", "branch", "git_revision", "started_at", "finished_at", "revision"}, []string{"id"}, true},
-	{"evidence", []string{"id", "project_id", "task_id", "source_kind", "locator", "git_revision", "artifact_digest", "outcome", "summary", "reported_by", "created_at"}, []string{"id"}, false},
-	{"attestations", []string{"id", "project_id", "evidence_id", "principal_id", "statement", "created_at"}, []string{"id"}, false},
-	{"records", []string{"id", "project_id", "task_id", "session_id", "kind", "title", "body", "git_revision", "principal_id", "agent_id", "evidence_id", "supersedes", "created_at"}, []string{"id"}, false},
-	{"events", []string{"id", "project_id", "task_id", "session_id", "kind", "body", "principal_id", "agent_id", "git_revision", "created_at", "details"}, []string{"id"}, false},
-	{"operations", []string{"project_id", "operation_id", "principal_id", "payload_hash", "response", "created_at"}, []string{"project_id", "principal_id", "operation_id"}, false},
+	{"projects", []string{"id", "name", "repository", "created_at", "event_budget"}, []string{"id"}, false, 0},
+	{"tasks", []string{"id", "project_id", "title", "state", "revision", "git_revision", "claimed_by", "claim_expires_at", "updated_at"}, []string{"id"}, true, 0},
+	{"task_dependencies", []string{"project_id", "task_id", "depends_on"}, []string{"project_id", "task_id", "depends_on"}, false, 0},
+	{"sessions", []string{"id", "project_id", "agent_id", "principal_id", "branch", "git_revision", "started_at", "finished_at", "revision"}, []string{"id"}, true, 0},
+	{"evidence", []string{"id", "project_id", "task_id", "source_kind", "locator", "git_revision", "artifact_digest", "outcome", "summary", "reported_by", "created_at"}, []string{"id"}, false, 0},
+	{"attestations", []string{"id", "project_id", "evidence_id", "principal_id", "statement", "created_at"}, []string{"id"}, false, 0},
+	{"records", []string{"id", "project_id", "task_id", "session_id", "kind", "title", "body", "git_revision", "principal_id", "agent_id", "evidence_id", "supersedes", "created_at"}, []string{"id"}, false, 0},
+	{"events", []string{"id", "project_id", "task_id", "session_id", "kind", "body", "principal_id", "agent_id", "git_revision", "created_at", "details"}, []string{"id"}, false, 0},
+	{"operations", []string{"project_id", "operation_id", "principal_id", "payload_hash", "response", "created_at"}, []string{"project_id", "principal_id", "operation_id"}, false, 0},
+	{"checkpoints", []string{"record_id", "project_id", "session_id", "sequence", "kind", "next_action", "blockers"}, []string{"record_id"}, false, 2},
+	{"checkpoint_tasks", []string{"project_id", "record_id", "task_id"}, []string{"record_id", "task_id"}, false, 2},
+	{"checkpoint_evidence", []string{"project_id", "record_id", "evidence_id"}, []string{"record_id", "evidence_id"}, false, 2},
+	{"memory_relations", []string{"id", "project_id", "relation", "from_record_id", "from_evidence_id", "to_record_id", "principal_id", "agent_id", "created_at"}, []string{"id"}, false, 2},
+	{"record_tags", []string{"project_id", "record_id", "tag"}, []string{"record_id", "tag"}, false, 2},
 }
 
-var jsonColumns = map[string]bool{"details": true, "response": true}
-var intColumns = map[string]bool{"revision": true, "event_budget": true}
+var jsonColumns = map[string]bool{"details": true, "response": true, "blockers": true}
+var intColumns = map[string]bool{"revision": true, "event_budget": true, "sequence": true}
 
 // Reader is a consistent read snapshot; Writer one import transaction. Both
 // are implemented by each backend using its owner connection.
@@ -218,9 +238,9 @@ func values(t Table, raw json.RawMessage) ([]any, memory.Row, error) {
 	return out, m, nil
 }
 
-func payloadSum(p map[string][]json.RawMessage) string {
+func payloadSum(version int, p map[string][]json.RawMessage) string {
 	h := sha256.New()
-	for _, t := range Tables {
+	for _, t := range tables(version) {
 		h.Write([]byte(t.Name + "\n"))
 		for _, r := range p[t.Name] {
 			h.Write(r)
@@ -230,8 +250,18 @@ func payloadSum(p map[string][]json.RawMessage) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Export writes one project from a consistent snapshot.
+// Export writes one project from a consistent snapshot, in the oldest format
+// that holds all of it.
 func Export(ctx context.Context, b Backend, project string, w io.Writer) (*Document, error) {
+	return ExportFormat(ctx, b, project, FormatVersion, w)
+}
+
+// ExportFormat leaves out what formats after newest added, for a reader that
+// does not know them. The document does not say so; callers have to.
+func ExportFormat(ctx context.Context, b Backend, project string, newest int, w io.Writer) (*Document, error) {
+	if newest < 1 || newest > FormatVersion {
+		return nil, fmt.Errorf("format must be 1 to %d", FormatVersion)
+	}
 	if !memory.UUID(project) {
 		return nil, errors.New("project UUID required")
 	}
@@ -246,8 +276,8 @@ func Export(ctx context.Context, b Backend, project string, w io.Writer) (*Docum
 	}
 	defer r.Close(context.WithoutCancel(ctx))
 	info := b.Info()
-	doc := &Document{Format: Format, FormatVersion: FormatVersion, ExportID: newID(), ExportedAt: time.Now().UTC().Format(time.RFC3339), Source: Source{info.Product, info.Edition, info.Version, schema}, ProjectID: project, Counts: map[string]int{}, Payload: map[string][]json.RawMessage{}}
-	for _, t := range Tables {
+	doc := &Document{Format: Format, FormatVersion: 1, ExportID: newID(), ExportedAt: time.Now().UTC().Format(time.RFC3339), Source: Source{info.Product, info.Edition, info.Version, schema}, ProjectID: project, Counts: map[string]int{}, Payload: map[string][]json.RawMessage{}}
+	for _, t := range tables(newest) {
 		rows, e := r.Select(ctx, t, project)
 		if e != nil {
 			return nil, e
@@ -264,9 +294,18 @@ func Export(ctx context.Context, b Backend, project string, w io.Writer) (*Docum
 			list = append(list, c)
 		}
 		sort.Slice(list, func(i, j int) bool { return string(list[i]) < string(list[j]) })
+		if t.Since > 1 && len(list) > 0 {
+			doc.FormatVersion = max(doc.FormatVersion, t.Since)
+		}
 		doc.Payload[t.Name], doc.Counts[t.Name] = list, len(list)
 	}
-	doc.PayloadSHA256 = payloadSum(doc.Payload)
+	for _, t := range Tables {
+		if t.Since > doc.FormatVersion {
+			delete(doc.Payload, t.Name)
+			delete(doc.Counts, t.Name)
+		}
+	}
+	doc.PayloadSHA256 = payloadSum(doc.FormatVersion, doc.Payload)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", " ")
 	return doc, enc.Encode(doc)
@@ -295,7 +334,7 @@ func Read(r io.Reader) (*Document, error) {
 	if e := d.Decode(&doc); e != nil {
 		return nil, errors.New("not a ThothMemory export document or larger than 512 MiB")
 	}
-	if doc.Format != Format || doc.FormatVersion != FormatVersion {
+	if doc.Format != Format || doc.FormatVersion < 1 || doc.FormatVersion > FormatVersion {
 		return nil, fmt.Errorf("unsupported export format %q version %d", doc.Format, doc.FormatVersion)
 	}
 	if doc.Source.Edition != "full" && doc.Source.Edition != "mini" && doc.Source.Edition != "ultralite" || len(doc.Source.Version) == 0 || len(doc.Source.Version) > 50 || !memory.UUID(doc.ExportID) || !memory.UUID(doc.ProjectID) {
@@ -303,7 +342,7 @@ func Read(r io.Reader) (*Document, error) {
 	}
 	known := map[string]bool{}
 	total := 0
-	for _, t := range Tables {
+	for _, t := range tables(doc.FormatVersion) {
 		known[t.Name] = true
 		total += len(doc.Payload[t.Name])
 		if doc.Counts[t.Name] != len(doc.Payload[t.Name]) {
@@ -328,7 +367,7 @@ func Read(r io.Reader) (*Document, error) {
 			rows[i] = buf.Bytes()
 		}
 	}
-	if payloadSum(doc.Payload) != doc.PayloadSHA256 {
+	if payloadSum(doc.FormatVersion, doc.Payload) != doc.PayloadSHA256 {
 		return nil, errors.New("payload SHA-256 mismatch: the export is damaged or was modified")
 	}
 	return &doc, integrity(&doc)
@@ -368,6 +407,11 @@ func integrity(doc *Document) error {
 		{"evidence", "task_id", "tasks"}, {"attestations", "evidence_id", "evidence"},
 		{"records", "task_id", "tasks"}, {"records", "session_id", "sessions"}, {"records", "evidence_id", "evidence"}, {"records", "supersedes", "records"},
 		{"events", "task_id", "tasks"}, {"events", "session_id", "sessions"},
+		{"checkpoints", "record_id", "records"}, {"checkpoints", "session_id", "sessions"},
+		{"checkpoint_tasks", "record_id", "records"}, {"checkpoint_tasks", "task_id", "tasks"},
+		{"checkpoint_evidence", "record_id", "records"}, {"checkpoint_evidence", "evidence_id", "evidence"},
+		{"memory_relations", "from_record_id", "records"}, {"memory_relations", "from_evidence_id", "evidence"}, {"memory_relations", "to_record_id", "records"},
+		{"record_tags", "record_id", "records"},
 	}
 	for _, ref := range refs {
 		t := table(ref.table)
